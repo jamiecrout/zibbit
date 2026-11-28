@@ -1188,6 +1188,7 @@ function rewritePlaylistCore(text, baseUrl, meta) {
 }
 
 const segPins = require('./pin.js')();
+const directBridge = require('./bridge.js')({ endOf: (k) => transcode.endOf(k), mark: (k, n, d, at) => transcode.directMark(k, n, d, at) });
 /* the distinct servers a live playlist lists its segments from, or null when it is not one this applies to (a master list, an ended list, nothing listed) */
 function listHosts(text, baseUrl) {
   if (/#EXT-X-ENDLIST/.test(text)) return null;
@@ -1224,7 +1225,8 @@ function rewritePlaylist(text, baseUrl, meta) {
       if (c.kept) { try { keepAsFallback(text, baseUrl, meta, now); } catch { /* fallbacks only */ } text = c.text; baseUrl = c.ctx || baseUrl; }
     }
   }
-  return rewritePlaylistCore(text, baseUrl, meta);
+  const out = rewritePlaylistCore(text, baseUrl, meta);
+  return meta.s && !meta.k ? directBridge.apply(out, meta.p + '-' + meta.s) : out; // the provider's own list for a viewer: numbered on from the buffer's
 }
 
 /* ---------- app updates: the Android app asks this server whether a newer app exists ---------- */

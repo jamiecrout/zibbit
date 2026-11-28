@@ -1142,11 +1142,38 @@ async function pinCheck() {
   ok(pins().choose('s|5', ['a', 'b'], list('a', 1) + '\nhttp://b/x', 5).event === null, 'a list that already mixes servers is left alone');
 }
 
+/* ---- one numbering for a channel across the buffer and the provider's own list ---- */
+async function bridgeCheck() {
+  console.log('\nnumbering across buffer and direct play');
+  const mk = (first, n = 6, extra = '') => ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-TARGETDURATION:2', '#EXT-X-MEDIA-SEQUENCE:' + first, ...Array.from({ length: n }, (_, i) => `#EXTINF:2.0,\n/x/seg${first + i}`)].join('\n') + extra;
+  const seqOf = (t) => +/MEDIA-SEQUENCE:(\d+)/.exec(t)[1], dOf = (t) => { const m = /DISCONTINUITY-SEQUENCE:(\d+)/.exec(t); return m ? +m[1] : 0; };
+  const tagsAt = (t) => { const L = t.split('\n'); const at = []; let k = 0; for (let i = 0; i < L.length; i++) { if (L[i] === '#EXT-X-DISCONTINUITY') at.push(k); if (/^#EXTINF/.test(L[i])) k++; } return at; };
+  let buf = { n: 2005, d: 3 };
+  const marks = [];
+  const b = require('../bridge.js')({ endOf: () => buf, mark: (k, n, d) => marks.push([n, d]) });
+
+  const a1 = b.apply(mk(565), 'k');
+  ok(seqOf(a1) === 2006, `the provider's list (565…) carries on from the buffer's 2005: starts at ${seqOf(a1)}`);
+  ok(tagsAt(a1).join() === '0' && dOf(a1) === 4, 'with a discontinuity mark at the join and the count one higher');
+  const a2 = b.apply(mk(566), 'k');
+  ok(seqOf(a2) === 2007 && tagsAt(a2).length === 0 && dOf(a2) === 4, 'the next list moves up by one, the mark has scrolled off and the count is kept');
+  const a3 = b.apply(mk(567, 6), 'k'), a4 = b.apply(mk(1, 6), 'k');
+  ok(seqOf(a4) === seqOf(a3) + 6 && tagsAt(a4).join() === '0', `a provider that starts counting again is joined on (${seqOf(a3)} then ${seqOf(a4)})`);
+  const before = marks[marks.length - 1][0];
+  buf = { n: before + 40, d: 9 };      // the buffer ran in between and got further
+  const a5 = b.apply(mk(5), 'k');
+  ok(seqOf(a5) === before + 41 && dOf(a5) === 10, 'after the buffer has run, direct play carries on from the buffer again');
+  ok(marks.every((m, i) => i === 0 || m[0] >= marks[i - 1][0]), 'the numbering handed back to the buffer only goes up');
+  const solo = require('../bridge.js')({ endOf: () => null, mark: () => {} });
+  ok(solo.apply(mk(77), 's') === mk(77), 'with no buffer behind it a list is passed through as it is');
+  ok(b.apply(mk(1) + '\n#EXT-X-ENDLIST', 'z').includes('ENDLIST') && seqOf(b.apply(mk(1) + '\n#EXT-X-ENDLIST', 'z')) === 1, 'a list that ends (not live) is left alone');
+}
+
 async function carryCheck() {
   console.log('\nrestarted rewind buffer');
   const out = await new Promise((res) => { let o = ''; const c = spawn(process.execPath, [path.join(__dirname, 'transcode-carry.js')], { stdio: ['ignore', 'pipe', 'inherit'] }); c.stdout.on('data', (d) => { o += d; }); c.on('close', () => res(o)); });
   const rows = out.split('\n').filter((l) => /^(ok|FAIL) /.test(l));
-  ok(rows.length === 2, 'the restart check ran');
+  ok(rows.length === 4, 'the restart check ran');
   for (const l of rows) ok(l.startsWith('ok'), l.slice(5));
 }
 /* the resolution scan: who it may probe, when it must stop, what it remembers */
@@ -1210,4 +1237,4 @@ async function playerCheck() {
   }
 }
 
-main().then(upgradeCheck).then(pinCheck).then(carryCheck).then(scanCheck).then(playerCheck).then(keyCheck).then(strayCheck).then(() => { console.log(`\n${pass} passed, ${failN} failed`); if (failN) process.exit(1); }).catch((e) => { console.error(e); process.exit(1); });
+main().then(upgradeCheck).then(pinCheck).then(bridgeCheck).then(carryCheck).then(scanCheck).then(playerCheck).then(keyCheck).then(strayCheck).then(() => { console.log(`\n${pass} passed, ${failN} failed`); if (failN) process.exit(1); }).catch((e) => { console.error(e); process.exit(1); });

@@ -17,5 +17,11 @@ const say = (c, m) => console.log((c ? 'ok   ' : 'FAIL ') + m);
   tc.stop(job, true); skew += 11 * 60000; await new Promise((r) => setTimeout(r, 5600)); // left alone for 11 minutes: the kept folder is dropped
   job = await open();
   say(newest(job.dir) > before, `a folder dropped after 11 quiet minutes still hands its numbering on (${before} then ${newest(job.dir)})`);
+  /* direct play numbers on past the buffer, then the buffer starts again: it must carry on from the direct numbers, not from its own folder */
+  const top = newest(job.dir);
+  tc.stop(job, true); tc.directMark('p:1', top + 60, 3, Date.now());
+  job = await open();
+  say(newest(job.dir) > top + 60, `after direct play numbered up to ${top + 60}, the buffer carries on past it (${newest(job.dir)})`);
+  say(tc.endOf('p:1') && tc.endOf('p:1').n >= newest(job.dir), 'endOf reports where the numbering stands');
   tc.stopAll(); process.exit(0);
 })().catch((e) => { console.log('FAIL ' + (e && e.message)); process.exit(1); });

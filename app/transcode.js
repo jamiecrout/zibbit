@@ -46,8 +46,18 @@ function markEnd(job) {
     const t = fs.readFileSync(path.join(job.dir, 'index.m3u8'), 'utf8');
     const dm = /^#EXT-X-DISCONTINUITY-SEQUENCE:(\d+)/m.exec(t);
     const tags = (t.match(/^#EXT-X-DISCONTINUITY$/gm) || []).length;
+    const prev = lastEnd.get(job.key); if (prev && prev.n > n) return;      // direct play has carried the numbering further than this folder
     lastEnd.set(job.key, { n, d: (job.dbase || 0) + (dm ? parseInt(dm[1], 10) : 0) + tags, at: Date.now() });
   } catch { /* continuity only */ }
+}
+/* direct play (the provider's own list, renumbered) has handed the player numbers up to n: the next buffer carries on from there */
+function directMark(key, n, d, at) { lastEnd.set(key, { n, d, at: at || Date.now(), direct: true }); }
+/* where this channel's numbering stands: the running buffer, a folder kept for carrying on, or what was last noted. { n, d } or null */
+function endOf(key) {
+  const num = (dir, dbase) => { try { const n = newestN(dir); if (n < 0) return null; const t = fs.readFileSync(path.join(dir, 'index.m3u8'), 'utf8'); const dm = /^#EXT-X-DISCONTINUITY-SEQUENCE:(\d+)/m.exec(t); return { n, d: (dbase || 0) + (dm ? parseInt(dm[1], 10) : 0) + (t.match(/^#EXT-X-DISCONTINUITY$/gm) || []).length }; } catch { return null; } };
+  const j = jobs.get(key), c = carry.get(key), le = lastEnd.get(key);
+  const all = [j && !j.dead ? num(j.dir, j.dbase) : null, c ? num(c.dir, c.dbase) : null, le && Date.now() - le.at < LASTEND_MS ? { n: le.n, d: le.d } : null].filter(Boolean);
+  return all.length ? all.reduce((a, b) => (b.n > a.n ? b : a)) : null;
 }
 
 let availability = null;
@@ -164,7 +174,8 @@ function open(key, input, opts) {
     const old = carry.get(key); carry.delete(key);
     const keepSec0 = Math.max(0, Math.floor((opts && opts.keepSec) || 0));
     let dir, append = false, startN = 0, dbase = 0;
-    if (old && keepSec0 > 0 && Date.now() - old.at < CARRY_MS && newestN(old.dir) >= 0) { dir = old.dir; append = true; dbase = old.dbase || 0; } // carry on from where the last buffer stopped
+    const le0 = lastEnd.get(key), passed = !!(old && le0 && le0.direct && le0.at >= old.at); // direct play numbered on past that folder: appending to it would number backward
+    if (old && !passed && keepSec0 > 0 && Date.now() - old.at < CARRY_MS && newestN(old.dir) >= 0) { dir = old.dir; append = true; dbase = old.dbase || 0; } // carry on from where the last buffer stopped
     else {
       if (old) { markEnd({ key, dir: old.dir, dbase: old.dbase || 0 }); rmrf(old.dir); } // too old to carry on from: its numbering still carries on
       dir = path.join(ROOT, key.replace(/[^a-z0-9_-]/gi, '_') + '-' + (++jobSeq));
@@ -369,4 +380,4 @@ setInterval(() => {
 }, 5000).unref();
 process.on('exit', () => { stopAll(); for (const c of carry.values()) rmrf(c.dir); }); // the server's own SIGINT/SIGTERM handlers call process.exit, which lands here
 
-module.exports = { flaky, heldFor, setNote, noteWant, windowPlaylist, bufferedSeconds, setBudget, enforceBudget, freeBytes, ROOT, available, probe, probeAll, probeSize, open, touch, get, stop, reap, stopAll, running, explain, MAX_HEIGHT };
+module.exports = { directMark, endOf, flaky, heldFor, setNote, noteWant, windowPlaylist, bufferedSeconds, setBudget, enforceBudget, freeBytes, ROOT, available, probe, probeAll, probeSize, open, touch, get, stop, reap, stopAll, running, explain, MAX_HEIGHT };
