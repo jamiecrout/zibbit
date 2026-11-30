@@ -1176,6 +1176,13 @@ async function carryCheck() {
   ok(rows.length === 4, 'the restart check ran');
   for (const l of rows) ok(l.startsWith('ok'), l.slice(5));
 }
+async function recGapCheck() {
+  console.log('\nrecording through a stopped channel');
+  const out = await new Promise((res) => { let o = ''; const c = spawn(process.execPath, [path.join(__dirname, 'recorder-gap.js')], { stdio: ['ignore', 'pipe', 'inherit'] }); c.stdout.on('data', (d) => { o += d; }); c.on('close', () => res(o)); });
+  const rows = out.split('\n').filter((l) => /^(ok|FAIL) /.test(l));
+  ok(rows.length === 12, 'the recording check ran');
+  for (const l of rows) ok(l.startsWith('ok'), l.slice(5));
+}
 /* the resolution scan: who it may probe, when it must stop, what it remembers */
 async function scanCheck() {
   console.log('\nresolution scan');
@@ -1237,4 +1244,4 @@ async function playerCheck() {
   }
 }
 
-main().then(upgradeCheck).then(pinCheck).then(bridgeCheck).then(carryCheck).then(scanCheck).then(playerCheck).then(keyCheck).then(strayCheck).then(() => { console.log(`\n${pass} passed, ${failN} failed`); if (failN) process.exit(1); }).catch((e) => { console.error(e); process.exit(1); });
+main().then(upgradeCheck).then(pinCheck).then(bridgeCheck).then(carryCheck).then(recGapCheck).then(scanCheck).then(playerCheck).then(keyCheck).then(strayCheck).then(() => { console.log(`\n${pass} passed, ${failN} failed`); if (failN) process.exit(1); }).catch((e) => { console.error(e); process.exit(1); });

@@ -1550,7 +1550,7 @@ async function savedPaint() {
     const busy = kind === 'dl' ? (it.state === 'downloading' || it.state === 'waiting') : (it.state === 'recording' || it.state === 'finishing');
     const state = kind === 'dl'
       ? (it.state === 'downloading' ? (it.total ? Math.round((it.size / it.total) * 100) + '% of ' + fmtSize(it.total) : fmtSize(it.size)) : it.state === 'waiting' ? 'Waiting for its turn' : it.state === 'failed' ? 'Failed: ' + (it.err || '') : it.state === 'stopped' ? 'Stopped' : fmtSize(it.size))
-      : [new Date(it.at * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), fmtDur(it.dur), it.state === 'recording' ? '● recording' : it.state === 'finishing' ? 'finishing…' : it.state === 'unfinished' ? 'couldn’t be converted' : it.size ? fmtSize(it.size) : ''].filter(Boolean).join(' · ');
+      : [new Date(it.at * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), fmtDur(it.dur), it.state === 'recording' ? '● recording' : it.waiting ? '⏸ waiting for the channel' : it.state === 'finishing' ? 'finishing…' : it.state === 'unfinished' ? 'couldn’t be converted' : it.size ? fmtSize(it.size) : ''].filter(Boolean).join(' · ');
     r.append(el('small', '', (kind === 'rec' && it.title ? it.ch + ' · ' : '') + state));
     if (kind === 'dl' && it.state === 'downloading' && it.total) { const g = el('div', 'sprog'), i = el('i'); i.style.width = Math.min(100, (it.size / it.total) * 100) + '%'; g.append(i); r.append(g); }
     const b = el('div', 'vbtns');
@@ -1562,7 +1562,7 @@ async function savedPaint() {
       const a = el('a', 'btn', 'Save to this device'); a.href = (kind === 'dl' ? '/dl/' + encodeURIComponent(it.id) : '/rec/' + encodeURIComponent(it.id) + '.mp4') + '?save=1'; a.setAttribute('download', ''); b.append(a);
     }
     if (kind === 'dl' && (it.state === 'failed' || it.state === 'stopped')) mk('Try again', true, async () => { try { await send('/api/downloads/' + encodeURIComponent(it.id) + '/retry', {}, 'POST'); } catch (e) { toast(e.message); } savedPaint(); });
-    if (kind === 'rec' && it.state === 'recording') mk('Stop recording', false, async () => { const k = it.key || '', i = k.lastIndexOf('-'); try { await send('/api/recordings/stop', { p: k.slice(0, i), s: k.slice(i + 1) }, 'POST'); } catch (e) { toast(e.message); } setTimeout(savedPaint, 1500); });
+    if (kind === 'rec' && (it.state === 'recording' || it.waiting)) mk(it.waiting ? 'Stop waiting' : 'Stop recording', false, async () => { const k = it.key || '', i = k.lastIndexOf('-'); try { await send('/api/recordings/stop', { p: k.slice(0, i), s: k.slice(i + 1) }, 'POST'); } catch (e) { toast(e.message); } setTimeout(savedPaint, 1500); });
     if (!(kind === 'rec' && (it.state === 'recording' || it.state === 'finishing'))) mk(busy ? 'Cancel' : 'Delete', false, async () => {
       if (!confirm(busy ? `Cancel “${title}”? What has come down is removed.` : `Delete “${title}”? This can’t be undone.`)) return;
       try { await send((kind === 'dl' ? '/api/downloads/' : '/api/recordings/') + encodeURIComponent(it.id), {}, 'DELETE'); } catch (e) { toast(e.message); } savedPaint();
@@ -1579,7 +1579,7 @@ async function savedPaint() {
   section('Recordings', recs.ready, recs.items, 'rec', 'Nothing recorded yet. Recording is started from the TV while watching live TV with rewind on.');
   box.replaceChildren(frag);
   clearTimeout(savedTimer);
-  if ($('#savedSheet').open && (dls.items.some((x) => x.state === 'downloading' || x.state === 'waiting') || recs.items.some((x) => x.state === 'recording'))) savedTimer = setTimeout(savedPaint, 5000);
+  if ($('#savedSheet').open && (dls.items.some((x) => x.state === 'downloading' || x.state === 'waiting') || recs.items.some((x) => x.state === 'recording' || x.waiting))) savedTimer = setTimeout(savedPaint, 5000);
 }
 $('#savedBtn').addEventListener('click', () => { openDialog($('#savedSheet')); $('#savedList').replaceChildren(el('div', 'field', 'Loading…')); savedPaint(); });
 $('#savedSheet').addEventListener('close', () => clearTimeout(savedTimer));
