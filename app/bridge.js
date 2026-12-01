@@ -29,7 +29,7 @@ module.exports = function bridge(o) {
     if (st.size > 500) { for (const k of st.keys()) { if (k !== key) { st.delete(k); break; } } }
     if (o.mark) o.mark(key, s.outEnd, s.d0 + s.gone + s.disc.length, now);
     if (!s.off && !s.disc.length && !s.gone && !s.d0) return text;   // nothing to change
-    const dseq = s.d0 + s.gone + s.disc.filter((x) => x <= start).length;
+    const dseq = s.d0 + s.gone + s.disc.filter((x) => x < start).length;
     const out = []; let k = 0;
     for (const line of text.split(/\r?\n/)) {
       if (/^#EXT-X-MEDIA-SEQUENCE:/.test(line)) { out.push('#EXT-X-MEDIA-SEQUENCE:' + start); if (dseq > 0) out.push('#EXT-X-DISCONTINUITY-SEQUENCE:' + dseq); continue; }

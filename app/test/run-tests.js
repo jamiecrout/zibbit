@@ -1148,21 +1148,28 @@ async function bridgeCheck() {
   const mk = (first, n = 6, extra = '') => ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-TARGETDURATION:2', '#EXT-X-MEDIA-SEQUENCE:' + first, ...Array.from({ length: n }, (_, i) => `#EXTINF:2.0,\n/x/seg${first + i}`)].join('\n') + extra;
   const seqOf = (t) => +/MEDIA-SEQUENCE:(\d+)/.exec(t)[1], dOf = (t) => { const m = /DISCONTINUITY-SEQUENCE:(\d+)/.exec(t); return m ? +m[1] : 0; };
   const tagsAt = (t) => { const L = t.split('\n'); const at = []; let k = 0; for (let i = 0; i < L.length; i++) { if (L[i] === '#EXT-X-DISCONTINUITY') at.push(k); if (/^#EXTINF/.test(L[i])) k++; } return at; };
+  /* how hls.js counts: each segment's discontinuity number is the list's DISCONTINUITY-SEQUENCE plus every discontinuity tag above it (one just above the first segment included).
+   * A segment that two lists in a row both show must get the same number from both, or hls.js raises a fatal "discontinuity sequence mismatch". Checked against the real hls.js in a browser. */
+  const ccOf = (t) => { let c = dOf(t), sn = seqOf(t), pend = false; const out = new Map(); for (const l of t.split('\n')) { if (l === '#EXT-X-DISCONTINUITY') c++; else if (/^#EXTINF/.test(l)) pend = true; else if (pend && !l.startsWith('#')) { out.set(sn++, c); pend = false; } } return out; };
+  const agree = (x, y) => [...ccOf(x)].every(([sn, c]) => !ccOf(y).has(sn) || ccOf(y).get(sn) === c);
   let buf = { n: 2005, d: 3 };
   const marks = [];
   const b = require('../bridge.js')({ endOf: () => buf, mark: (k, n, d) => marks.push([n, d]) });
 
   const a1 = b.apply(mk(565), 'k');
   ok(seqOf(a1) === 2006, `the provider's list (565…) carries on from the buffer's 2005: starts at ${seqOf(a1)}`);
-  ok(tagsAt(a1).join() === '0' && dOf(a1) === 4, 'with a discontinuity mark at the join and the count one higher');
+  ok(tagsAt(a1).join() === '0' && ccOf(a1).get(2006) === 4, 'with a discontinuity mark at the join: its first segment counts one past the buffer’s last (3 -> 4)');
   const a2 = b.apply(mk(566), 'k');
-  ok(seqOf(a2) === 2007 && tagsAt(a2).length === 0 && dOf(a2) === 4, 'the next list moves up by one, the mark has scrolled off and the count is kept');
+  ok(seqOf(a2) === 2007 && tagsAt(a2).length === 0 && ccOf(a2).get(2007) === 4, 'the next list moves up by one, the mark has scrolled off and the count is kept');
+  ok(agree(a1, a2), 'every segment both lists show has the same discontinuity number in each (hls.js refuses the list otherwise)');
   const a3 = b.apply(mk(567, 6), 'k'), a4 = b.apply(mk(1, 6), 'k');
   ok(seqOf(a4) === seqOf(a3) + 6 && tagsAt(a4).join() === '0', `a provider that starts counting again is joined on (${seqOf(a3)} then ${seqOf(a4)})`);
+  const a4b = b.apply(mk(2, 6), 'k');
+  ok(agree(a2, a3) && agree(a3, a4) && agree(a4, a4b) && ccOf(a4).get(seqOf(a4)) === ccOf(a3).get(seqOf(a3) + 5) + 1, 'and every list agrees with the one before it, with one more discontinuity at the new join');
   const before = marks[marks.length - 1][0];
   buf = { n: before + 40, d: 9 };      // the buffer ran in between and got further
   const a5 = b.apply(mk(5), 'k');
-  ok(seqOf(a5) === before + 41 && dOf(a5) === 10, 'after the buffer has run, direct play carries on from the buffer again');
+  ok(seqOf(a5) === before + 41 && ccOf(a5).get(before + 41) === 10, 'after the buffer has run, direct play carries on from the buffer again (its last count was 9, the join is 10)');
   ok(marks.every((m, i) => i === 0 || m[0] >= marks[i - 1][0]), 'the numbering handed back to the buffer only goes up');
   const solo = require('../bridge.js')({ endOf: () => null, mark: () => {} });
   ok(solo.apply(mk(77), 's') === mk(77), 'with no buffer behind it a list is passed through as it is');
