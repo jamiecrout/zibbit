@@ -33,8 +33,8 @@
             A.noteFail(`recovering to live: ${d.frag && d.frag.sn != null ? 'segment ' + d.frag.sn + ' gone, ' : ''}at ${Math.round(video.currentTime)}s, buffer ${Math.round(r.lo)}-${Math.round(r.hi)}s`);
             hls.startLoad(-1); return;
           }
-          if (net && S.netRetries++ < 3) { hls.startLoad(); return; }
-          if (d.type === Hls.ErrorTypes.MEDIA_ERROR && S.mediaRetries++ < 2) { hls.recoverMediaError(); return; }
+          if (net && S.netRetries++ < 3) { A.noteFail(`recovering from ${d.details}${d.response && d.response.code ? ' HTTP ' + d.response.code : ''}${d.reason ? ' ' + String(d.reason).slice(0, 80) : ''} (try ${S.netRetries})`); hls.startLoad(); return; }
+          if (d.type === Hls.ErrorTypes.MEDIA_ERROR && S.mediaRetries++ < 2) { A.noteFail(`recovering from ${d.details} (try ${S.mediaRetries})`); hls.recoverMediaError(); return; }
           const why = `${d.type}/${d.details}${d.response && d.response.code ? ' HTTP ' + d.response.code : ''}${d.frag && d.frag.sn != null ? ' segment ' + d.frag.sn : ''}${d.reason ? ' ' + d.reason : ''}`;
           const r = live();
           A.noteFail(why + ` | at ${Math.round(video.currentTime)}s, buffer ${Math.round(r.lo)}-${Math.round(r.hi)}s`);

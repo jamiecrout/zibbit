@@ -1155,7 +1155,13 @@ function rewritePlaylistCore(text, baseUrl, meta) {
 }
 
 const segPins = require('./pin.js')();
-const directBridge = require('./bridge.js')({ endOf: (k) => transcode.endOf(k), mark: (k, n, d, at) => transcode.directMark(k, n, d, at) });
+const phSaid = new Map();
+const directBridge = require('./bridge.js')({ endOf: (k) => transcode.endOf(k), mark: (k, n, d, at) => transcode.directMark(k, n, d, at), note: (what, k) => {
+  const now = Date.now(), i = k.lastIndexOf('-'), pv = providers.get(k.slice(0, i)), sid = k.slice(i + 1);
+  if (what === 'placeholder' && now - (phSaid.get(k) || 0) < 60000) return;
+  if (phSaid.size > 500) phSaid.clear(); if (what === 'placeholder') phSaid.set(k, now);
+  console.log(`[zibbit] ${new Date(now).toISOString().replace('T', ' ').slice(0, 19)}Z ${pv ? pv.name : k.slice(0, i)}: channel ${sid} ${what === 'placeholder' ? 'answered with a one-segment list marked as ended (a placeholder, not a stream); it is passed on as a live list so the player waits for the channel instead of stopping' : 'has its real playlist back after the placeholder'}`);
+} });
 /* the distinct servers a live playlist lists its segments from, or null when it is not one this applies to (a master list, an ended list, nothing listed) */
 function listHosts(text, baseUrl) {
   if (/#EXT-X-ENDLIST/.test(text)) return null;

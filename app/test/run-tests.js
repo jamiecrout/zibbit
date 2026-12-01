@@ -1174,6 +1174,22 @@ async function bridgeCheck() {
   const solo = require('../bridge.js')({ endOf: () => null, mark: () => {} });
   ok(solo.apply(mk(77), 's') === mk(77), 'with no buffer behind it a list is passed through as it is');
   ok(b.apply(mk(1) + '\n#EXT-X-ENDLIST', 'z').includes('ENDLIST') && seqOf(b.apply(mk(1) + '\n#EXT-X-ENDLIST', 'z')) === 1, 'a list that ends (not live) is left alone');
+  { /* a placeholder: a tiny list marked as ended, from a channel that was live a moment ago. hls.js takes an ended list as the end of the stream and stops asking, so it must stay live */
+    const notes = [];
+    const pk = require('../bridge.js')({ endOf: () => ({ n: 500, d: 2 }), mark: () => {}, note: (w) => notes.push(w) });
+    const ph = '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:4.0,\n/x/slate\n#EXT-X-ENDLIST';
+    const l1 = pk.apply(mk(565), 'p'), l2 = pk.apply(mk(566), 'p');
+    const p1 = pk.apply(ph, 'p'), p2 = pk.apply(ph, 'p');
+    ok(!/ENDLIST|PLAYLIST-TYPE/.test(p1) && seqOf(p1) === seqOf(l2) + 6 && tagsAt(p1).join() === '0', 'the placeholder is passed on as a live list that carries on from the channel’s numbering, with a join');
+    ok(ccOf(p1).get(seqOf(p1)) === ccOf(l2).get(seqOf(l2) + 5) + 1 && agree(p1, p2), 'its discontinuity number follows on from the live list, and repeating it changes nothing');
+    const k1 = pk.apply(mk(1), 'p'), k2 = pk.apply(mk(2), 'p');
+    ok(seqOf(k1) === seqOf(p2) + 1 && tagsAt(k1).join() === '0' && ccOf(k1).get(seqOf(k1)) === ccOf(p2).get(seqOf(p2)) + 1, 'when the real list is back it carries on straight after the placeholder, with a join');
+    ok(agree(l1, l2) && agree(k1, k2) && !/ENDLIST/.test(k2), 'and each list agrees with the one before it');
+    ok(notes.join() === 'placeholder,back', 'the start and end of the placeholder are reported once each');
+    const longEnded = mk(1, 3) + '\n#EXT-X-ENDLIST';
+    ok(pk.apply(longEnded, 'p') === longEnded, 'an ended list of more than two segments is left alone, even on a live channel');
+    ok(pk.apply(ph, 'never-live') === ph, 'an ended list on a channel that was not live is left alone');
+  }
 }
 
 async function carryCheck() {
