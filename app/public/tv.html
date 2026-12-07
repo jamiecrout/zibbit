@@ -1429,7 +1429,7 @@ function airingNow(pid, sid) {
 }
 /* "Find this show": the title is pre-filled and can be edited; the answer is the channels that have it on right now, every provider with a guide. For when this channel is not behaving. */
 async function progSearch(title, cur) {
-  const q = await osk({ title: 'Find this show', value: title || '', okLabel: 'Search', hint: 'Looks for it on right now, in your groups and favorites, on every provider with a guide.', focusOk: true });
+  const q = await osk({ title: 'Find this show', value: String(title || '').replace(/[\u00B2\u00B3\u00B9\u02B0-\u02B8\u02E0-\u02E4\u1D2C-\u1D6A\u1D78\u1D9B-\u1DBF\u2070\u2071\u2074-\u208E\u2090-\u209C]+/g, ' ').replace(/\s+/g, ' ').trim(), okLabel: 'Search', hint: 'Looks for it on right now, in your groups and favorites, on every provider with a guide.', focusOk: true });
   if (!q || !q.trim()) return;
   const qq = q.trim(), enc = encodeURIComponent(qq);
   toast('Searching…', 12000);

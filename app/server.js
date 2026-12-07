@@ -1784,9 +1784,9 @@ async function handleProviderApi(req, res, p, action, url, st, user) {
     return json(res, 200, out);
   }
   if (action === 'airing' && req.method === 'GET') {
-    /* channels in this person's groups and favorites that have a program matching ?q= on right now (each word the start of a word in the title, any order, case and punctuation ignored).
+    /* channels in this person's groups and favorites that have a program matching ?q= on right now (each word the start of a word in the title, any order; case, punctuation and superscript tags like ᴺᵉʷ ignored).
        Only what the guide data already in memory says: nothing is fetched, and a provider with no guide of its own answers with none. */
-    const words = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, ' ').split(/\s+/).filter(Boolean);
+    const words = (s) => String(s || '').replace(SUP_RE, ' ').toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, ' ').split(/\s+/).filter(Boolean);
     const toks = words(url.searchParams.get('q'));
     if (!toks.length || !guideUrls(p)) return json(res, 200, { items: [], total: 0 });
     ensureGuide(p);
