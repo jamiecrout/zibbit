@@ -11,7 +11,7 @@ const ok = (c, msg) => { if (c) { pass++; console.log('  ok   ' + msg); } else {
 
 async function scenario(mode) {
   const T0 = Date.now() - 1e6, SEG = 1000;
-  const st = { hits: new Map(), plHits: 0, mode, jump: 0, dead: false };
+  const st = { hits: new Map(), plHits: 0, mode, jump: 0, dead: false, ph: false };
   const prov = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
     const j = (o) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
@@ -22,12 +22,13 @@ async function scenario(mode) {
     if (u.pathname === '/live/u1/p1/7030.m3u8') {
       st.plHits++;
       if (st.mode === 'broken' || st.dead) { res.writeHead(st.mode === 'broken' ? 404 : 500); return res.end('no'); }
+      if (st.ph) { res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' }); return res.end('#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:600\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:600.0,\nseg/black.ts\n#EXT-X-ENDLIST\n'); }
       const top = Math.floor((Date.now() - T0) / SEG) + st.jump;
       let t = '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:' + (top - 4) + '\n';
       for (let n = top - 4; n <= top; n++) t += `#EXTINF:1.0,\nseg/${n}.ts\n`;
       res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' }); return res.end(t);
     }
-    const sm = /^\/live\/u1\/p1\/seg\/(\d+)\.ts$/.exec(u.pathname);
+    const sm = /^\/live\/u1\/p1\/seg\/(\d+|black)\.ts$/.exec(u.pathname);
     if (sm) { st.hits.set(sm[1], (st.hits.get(sm[1]) || 0) + 1); res.writeHead(200, { 'Content-Type': 'video/mp2t' }); return res.end(('SEG' + sm[1] + ';').repeat(200)); }
     res.writeHead(404); res.end();
   });
@@ -66,6 +67,8 @@ async function scenario(mode) {
       st.dead = false;
       st.jump = 40; await sleep(4000); // the provider skips ahead: a gap in what was captured
       const r4 = await A('GET', '/live/cap/7030.m3u8?cid=a'); out.afterJump = r4.t;
+      const before = (await A('GET', '/live/cap/7030.m3u8?cid=a')).t; st.ph = true; await sleep(4000); st.ph = false; await sleep(4000);
+      const r5 = await A('GET', '/live/cap/7030.m3u8?cid=a'); out.afterPh = r5.t; out.phBefore = segsOf(before).length; out.phAfter = segsOf(r5.t).length;
     }
     out.log = log;
   } finally { child.kill(); prov.close(); try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* temp */ } }
@@ -85,6 +88,8 @@ async function scenario(mode) {
   ok(live.afterDead.status === 200 && segsOfLen(live.afterDead.t) >= 8, 'when the provider stops answering the viewer still has everything saved so far');
   ok(live.oldStatus === 200, 'and can still play and rewind into it');
   ok(/#EXT-X-DISCONTINUITY\b/.test(live.afterJump), 'a jump ahead by the provider is marked as a break in the list');
+  ok(!live.st.hits.has('black') && !/EXTINF:600/.test(live.afterPh), 'the provider\'s placeholder for a down channel (a 10 minute black list marked as ended) is not saved into the buffer');
+  ok(live.phAfter > live.phBefore, 'and the buffer carries on with the channel once it is back');
   ok(!/could not be buffered/.test(live.log), 'nothing fell back to direct play');
   const broken = await scenario('broken');
   console.log(`  [broken] answered after ${broken.firstMs} ms, HTTP ${broken.first.status}`);

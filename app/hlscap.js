@@ -96,7 +96,7 @@ module.exports = function capture(input, dir, o) {
   const markSeen = (l) => { seen.push(l); seenSet.add(l); while (seen.length > SEEN_MAX) seenSet.delete(seen.shift()); };
 
   async function run() {
-    let listUrl = input, firstPoll = true, lastGood = Date.now(), fails = 0;
+    let listUrl = input, firstPoll = true, lastGood = Date.now(), fails = 0, placeholderSaid = false;
     while (!stopped) {
       let p;
       try {
@@ -117,7 +117,9 @@ module.exports = function capture(input, dir, o) {
       let fresh = p.ents.slice(li + 1);
       if (firstPoll) { fresh = fresh.slice(-FIRST); firstPoll = false; }
       else if (li < 0 && fresh.length && seen.length) discNext = true;
-      if (p.end && !p.ents.length) { await sleep(2000); continue; }
+      /* a list marked as ended is not a live channel: it is the provider's placeholder (a black picture, many minutes long) for a channel that is down. Saved, it would sit in the buffer as minutes of black that the player has to sit through before it reaches the picture again. Wait for the real list. */
+      if (p.end) { if (!placeholderSaid) { placeholderSaid = true; say('the provider is sending its placeholder instead of the channel; waiting for the channel to come back'); } await sleep(2000); continue; }
+      placeholderSaid = false;
       let got = 0;
       for (const e of fresh) {
         if (stopped) return;
