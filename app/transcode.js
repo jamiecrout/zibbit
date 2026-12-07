@@ -189,7 +189,7 @@ function open(key, input, opts) {
     jobs.set(key, job);
     const launch = () => {
       if (job.dead) return;
-      const proc = opts && opts.capture ? require('./hlscap.js')(input, dir, { keepSec: job.keepSec, append, startN }) : spawn(FFMPEG, buildArgs(input, dir, { ...opts, append, startN }), { stdio: ['ignore', 'ignore', 'pipe'] });
+      const proc = opts && opts.capture ? require('./hlscap.js')(input, dir, { keepSec: job.keepSec, append, startN, log: (t) => note(job, 'capture', 0, t) }) : spawn(FFMPEG, buildArgs(input, dir, { ...opts, append, startN }), { stdio: ['ignore', 'ignore', 'pipe'] });
       job.proc = proc;
       proc.stderr.on('data', (d) => { if (!job.first) job.first = String(d).slice(0, 400); job.err = (job.err + d).slice(-2000); countWarn(job, String(d)); });
       proc.on('error', (e) => { job.err = e.code === 'ENOENT' ? 'ffmpeg is not installed on this server' : String(e.message); stop(job); });

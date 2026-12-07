@@ -61,6 +61,7 @@ module.exports = function capture(input, dir, o) {
   const ac = new AbortController();
   let stopped = false, closed = false;
   const say = (t) => { try { proc.stderr.emit('data', String(t) + '\n'); } catch { /* log only */ } };
+  const tell = (t) => { try { if (opts.log) opts.log(String(t)); } catch { /* log only */ } }; // said in the server's log, once per change, never per poll
   const end = (code) => { if (closed) return; closed = true; stopped = true; setImmediate(() => proc.emit('close', code, null)); };
   proc.kill = () => { if (closed) return; stopped = true; ac.abort(); end(null); };
 
@@ -96,7 +97,7 @@ module.exports = function capture(input, dir, o) {
   const markSeen = (l) => { seen.push(l); seenSet.add(l); while (seen.length > SEEN_MAX) seenSet.delete(seen.shift()); };
 
   async function run() {
-    let listUrl = input, firstPoll = true, lastGood = Date.now(), fails = 0, placeholderSaid = false;
+    let listUrl = input, firstPoll = true, lastGood = Date.now(), fails = 0, placeholderSaid = false, lostAt = 0;
     while (!stopped) {
       let p;
       try {
@@ -105,10 +106,12 @@ module.exports = function capture(input, dir, o) {
         p = parseList(text, listUrl);
         if (!p.ents.length && p.variants.length) { listUrl = p.variants[0]; text = await get(listUrl, 8000, false); p = parseList(text, listUrl); }
         if (!/^\s*#EXTM3U/.test(text)) throw new Error('not a playlist');
+        if (lostAt) { tell(`the provider is answering again after ${Math.round((Date.now() - lostAt) / 1000)} s; carrying on in the same buffer`); lostAt = 0; }
         lastGood = Date.now(); fails = 0;
       } catch (e) {
         if (stopped) return;
         say(`could not read the playlist (${e.message})`);
+        if (!lostAt && !firstPoll) { lostAt = Date.now(); tell(`the provider stopped giving a playlist (${String(e.message).slice(0, 60)}); waiting for it, up to ${Math.round(GIVE_UP_MS / 60000)} min`); }
         if (Date.now() - lastGood > GIVE_UP_MS || (firstPoll && ++fails >= 3)) { say('the provider is not giving a usable playlist'); return end(1); }
         await sleep(firstPoll ? 1000 : 2500); continue;
       }
@@ -118,7 +121,7 @@ module.exports = function capture(input, dir, o) {
       if (firstPoll) { fresh = fresh.slice(-FIRST); firstPoll = false; }
       else if (li < 0 && fresh.length && seen.length) discNext = true;
       /* a list marked as ended is not a live channel: it is the provider's placeholder (a black picture, many minutes long) for a channel that is down. Saved, it would sit in the buffer as minutes of black that the player has to sit through before it reaches the picture again. Wait for the real list. */
-      if (p.end) { if (!placeholderSaid) { placeholderSaid = true; say('the provider is sending its placeholder instead of the channel; waiting for the channel to come back'); } await sleep(2000); continue; }
+      if (p.end) { if (!placeholderSaid) { placeholderSaid = true; say('placeholder'); tell('the provider is sending its placeholder instead of the channel; waiting for the channel to come back'); } await sleep(2000); continue; }
       placeholderSaid = false;
       let got = 0;
       for (const e of fresh) {

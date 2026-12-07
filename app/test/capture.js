@@ -103,6 +103,7 @@ async function scenario(mode) {
   console.log(`  [outage] viewer statuses during it: ${outage.codes.join(',')}; channel back after ${outage.back} s`);
   ok(outage.back !== null && outage.back <= 15, `a provider that goes quiet longer than the stall limit and then comes back: the same channel carries on by itself (${outage.back} s)`);
   ok(!/could not be buffered/.test(outage.log), 'and it never falls out of the buffer into direct play on the way');
+  ok(/rewind capture: the provider stopped giving a playlist/.test(outage.log) && /rewind capture: the provider is answering again after \d+ s/.test(outage.log), 'the outage and the recovery are each said once in the log');
   const broken = await scenario('broken');
   console.log(`  [broken] answered after ${broken.firstMs} ms, HTTP ${broken.first.status}`);
   ok(broken.firstMs < 20000, `a channel whose list never works is given up in well under the old 25 s (${broken.firstMs} ms)`);
