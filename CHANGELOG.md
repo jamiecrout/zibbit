@@ -4,6 +4,12 @@ Versions follow [Semantic Versioning](https://semver.org/) and are described in 
 version is the one in `app/package.json`; the Android app has its own, listed under each release it belongs to.
 New changes go under **Unreleased** until a release is tagged.
 
+## Unreleased
+
+Changed
+- The rewind buffer for HLS channels is now built in the server instead of through ffmpeg. Playback starts as soon as the first
+  segment is saved, and a provider outage no longer ends the buffer: it waits and carries on when the provider is back.
+
 ## [3.0.1] - 2026-11-13
 
 Fixed

@@ -1,6 +1,6 @@
 {
   "name": "zibbit",
-  "version": "3.0.1",
+  "version": "3.1.0-rc1",
   "description": "Touch-first, portrait-friendly IPTV player (Xtream or M3U) with an on-demand streaming proxy and an admin page",
   "private": true,
   "license": "UNLICENSED",
