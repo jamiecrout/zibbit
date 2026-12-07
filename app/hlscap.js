@@ -13,7 +13,7 @@ const path = require('path');
 const { EventEmitter } = require('events');
 
 const FIRST = 2;            // segments taken from the list when it starts: the newest few, so playback begins near live
-const GIVE_UP_MS = 30000;   // the provider has not given a usable list for this long: end (the buffer then restarts or plays direct)
+const GIVE_UP_MS = 600000;  // the provider has not given a usable list for this long: end. Shorter outages are waited out: the channel carries on in the same buffer when it is back (nobody watching for 2 minutes ends it sooner)
 const SEEN_MAX = 400;
 
 function parseList(text, base) {
@@ -110,7 +110,7 @@ module.exports = function capture(input, dir, o) {
         if (stopped) return;
         say(`could not read the playlist (${e.message})`);
         if (Date.now() - lastGood > GIVE_UP_MS || (firstPoll && ++fails >= 3)) { say('the provider is not giving a usable playlist'); return end(1); }
-        await sleep(1000); continue;
+        await sleep(firstPoll ? 1000 : 2500); continue;
       }
       /* what is new is whatever comes after the newest segment already saved; a list with none of ours in it is a break (we fell behind, or the provider started over) */
       let li = -1; for (let i = p.ents.length - 1; i >= 0; i--) if (seenSet.has(p.ents[i].line)) { li = i; break; }

@@ -35,7 +35,7 @@ async function scenario(mode) {
   await new Promise((r) => prov.listen(0, '127.0.0.1', r));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cap-'));
   const port = 20000 + Math.floor(Math.random() * 20000);
-  const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT: String(port), CONFIG_DIR: dir, TRANSCODE_DIR: path.join(dir, 'rw'), TRUST_IP_HEADER: '', ALLOW_PRIVATE_UPSTREAM: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT: String(port), CONFIG_DIR: dir, TRANSCODE_DIR: path.join(dir, 'rw'), STALL_SECONDS: '4', TRUST_IP_HEADER: '', ALLOW_PRIVATE_UPSTREAM: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = ''; child.stdout.on('data', (d) => { log += d; }); child.stderr.on('data', (d) => { log += d; });
   for (let i = 0; i < 80 && !log.includes('listening'); i++) await sleep(100);
   const base = `http://127.0.0.1:${port}`; let cookie = '';
@@ -56,6 +56,14 @@ async function scenario(mode) {
     const r = await A('GET', '/live/cap/7030.m3u8?cid=a');
     out.firstMs = Date.now() - t0; out.first = r;
     out.firstSegs = segsOf(r.t);
+    if (mode === 'outage') { // the provider goes quiet for longer than the stall limit, with a player polling all the while, then comes back
+      await sleep(4000);
+      const pre = segsOf((await A('GET', '/live/cap/7030.m3u8?cid=a')).t); out.preTop = pre[pre.length - 1];
+      st.dead = true; out.codes = [];
+      for (let i = 0; i < 14; i++) { const r = await A('GET', '/live/cap/7030.m3u8?cid=a'); out.codes.push(r.status); await sleep(1000); }
+      st.dead = false; out.back = null;
+      for (let i = 0; i < 20 && out.back === null; i++) { await sleep(1000); const r = await A('GET', '/live/cap/7030.m3u8?cid=a'); const sg = segsOf(r.t); if (r.status === 200 && sg.length && sg[sg.length - 1] > out.preTop + 1) out.back = i + 1; }
+    }
     if (mode === 'live') {
       const sr = await A('GET', '/live/cap/7030/s' + out.firstSegs[0] + '.ts?cid=a');
       out.segOk = sr.status === 200 && /^SEG\d+;/.test(sr.t);
@@ -91,6 +99,10 @@ async function scenario(mode) {
   ok(!live.st.hits.has('black') && !/EXTINF:600/.test(live.afterPh), 'the provider\'s placeholder for a down channel (a 10 minute black list marked as ended) is not saved into the buffer');
   ok(live.phAfter > live.phBefore, 'and the buffer carries on with the channel once it is back');
   ok(!/could not be buffered/.test(live.log), 'nothing fell back to direct play');
+  const outage = await scenario('outage');
+  console.log(`  [outage] viewer statuses during it: ${outage.codes.join(',')}; channel back after ${outage.back} s`);
+  ok(outage.back !== null && outage.back <= 15, `a provider that goes quiet longer than the stall limit and then comes back: the same channel carries on by itself (${outage.back} s)`);
+  ok(!/could not be buffered/.test(outage.log), 'and it never falls out of the buffer into direct play on the way');
   const broken = await scenario('broken');
   console.log(`  [broken] answered after ${broken.firstMs} ms, HTTP ${broken.first.status}`);
   ok(broken.firstMs < 20000, `a channel whose list never works is given up in well under the old 25 s (${broken.firstMs} ms)`);

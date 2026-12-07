@@ -160,7 +160,7 @@ function probeSize(input, signal) {
 /* how long since this job last finished a segment (the playlist is rewritten each time) */
 function quietMs(job) { try { return Date.now() - fs.statSync(path.join(job.dir, 'index.m3u8')).mtimeMs; } catch { return 0; } }
 /* a channel whose segments are 10 s or longer is quiet for that long between segments while perfectly healthy: wait a few segments' worth, not a fixed 15 s */
-function isStuck(job, ms) { return job.started && !job.dead && quietMs(job) > Math.max(ms, (job.longest || 0) * 2.5 * 1000 + 5000); }
+function isStuck(job, ms) { return !job.noStall && job.started && !job.dead && quietMs(job) > Math.max(ms, (job.longest || 0) * 2.5 * 1000 + 5000); }
 
 /* Starts (or joins) the transcode for `key`. Resolves with the job once the first segments exist. */
 function open(key, input, opts) {
@@ -185,7 +185,7 @@ function open(key, input, opts) {
       const le = lastEnd.get(key); lastEnd.delete(key);
       if (le && keepSec0 > 0 && Date.now() - le.at < LASTEND_MS) { startN = le.n + 1; dbase = le.d + 1; } // number on from the last buffer, so a player still holding its segments is not told the stream began again
     }
-    job = { key, dir, keepSec: keepSec0, floor: append ? old.floor || 0 : 0, dbase, appended: append, carryAt: append ? old.at : 0, baseN: append ? newestN(dir) : -1, onEnd: opts && opts.onEnd, p: opts && opts.p, s: opts && opts.s, last: Date.now(), t0: Date.now(), dead: false, err: '', proc: null, ready: null };
+    job = { key, dir, noStall: !!(opts && opts.capture), keepSec: keepSec0, floor: append ? old.floor || 0 : 0, dbase, appended: append, carryAt: append ? old.at : 0, baseN: append ? newestN(dir) : -1, onEnd: opts && opts.onEnd, p: opts && opts.p, s: opts && opts.s, last: Date.now(), t0: Date.now(), dead: false, err: '', proc: null, ready: null };
     jobs.set(key, job);
     const launch = () => {
       if (job.dead) return;
