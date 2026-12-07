@@ -14,11 +14,10 @@ const { EventEmitter } = require('events');
 
 const FIRST = 2;            // segments taken from the list when it starts: the newest few, so playback begins near live
 const GIVE_UP_MS = 600000;  // the provider has not given a usable list for this long: end. Shorter outages are waited out: the channel carries on in the same buffer when it is back (nobody watching for 2 minutes ends it sooner)
-const SEEN_MAX = 400;
 
 function parseList(text, base) {
   const lines = String(text).split(/\r?\n/);
-  const out = { ents: [], variants: [], end: false, target: 6 };
+  const out = { ents: [], variants: [], end: false, target: 6, seq: 0 };
   let dur = 0, disc = false, variant = false;
   for (const raw of lines) {
     const l = raw.trim();
@@ -28,6 +27,7 @@ function parseList(text, base) {
       else if (/^#EXTINF:/.test(l)) dur = parseFloat(l.slice(8)) || 0;
       else if (l === '#EXT-X-DISCONTINUITY') disc = true;
       else if (/^#EXT-X-ENDLIST/.test(l)) out.end = true;
+      else if (/^#EXT-X-MEDIA-SEQUENCE:/.test(l)) out.seq = parseInt(l.split(':')[1], 10) || 0;
       else if (/^#EXT-X-TARGETDURATION:/.test(l)) out.target = parseFloat(l.split(':')[1]) || 6;
       continue;
     }
@@ -93,11 +93,9 @@ module.exports = function capture(input, dir, o) {
   };
   const sleep = (ms) => new Promise((res) => { const t = setTimeout(res, ms); ac.signal.addEventListener('abort', () => { clearTimeout(t); res(); }, { once: true }); });
 
-  const seen = []; const seenSet = new Set();
-  const markSeen = (l) => { seen.push(l); seenSet.add(l); while (seen.length > SEEN_MAX) seenSet.delete(seen.shift()); };
 
   async function run() {
-    let listUrl = input, firstPoll = true, lastGood = Date.now(), fails = 0, placeholderSaid = false, lostAt = 0;
+    let listUrl = input, firstPoll = true, lastGood = Date.now(), fails = 0, placeholderSaid = false, lostAt = 0, lastLine = '', lastTop = null;
     while (!stopped) {
       let p;
       try {
@@ -115,14 +113,17 @@ module.exports = function capture(input, dir, o) {
         if (Date.now() - lastGood > GIVE_UP_MS || (firstPoll && ++fails >= 3)) { say('the provider is not giving a usable playlist'); return end(1); }
         await sleep(firstPoll ? 1000 : 2500); continue;
       }
-      /* what is new is whatever comes after the newest segment already saved; a list with none of ours in it is a break (we fell behind, or the provider started over) */
-      let li = -1; for (let i = p.ents.length - 1; i >= 0; i--) if (seenSet.has(p.ents[i].line)) { li = i; break; }
-      let fresh = p.ents.slice(li + 1);
-      if (firstPoll) { fresh = fresh.slice(-FIRST); firstPoll = false; }
-      else if (li < 0 && fresh.length && seen.length) discNext = true;
       /* a list marked as ended is not a live channel: it is the provider's placeholder (a black picture, many minutes long) for a channel that is down. Saved, it would sit in the buffer as minutes of black that the player has to sit through before it reaches the picture again. Wait for the real list. */
       if (p.end) { if (!placeholderSaid) { placeholderSaid = true; say('placeholder'); tell('the provider is sending its placeholder instead of the channel; waiting for the channel to come back'); } await sleep(2000); continue; }
       placeholderSaid = false;
+      /* What is new is whatever comes after the newest segment already saved. Only that one segment is remembered, never a history of names: a provider that restarts a channel numbers its segments from 0 again, and a remembered name would make the new video look like video already saved (the buffer then saved nothing for as long as the old numbers lasted). A list whose newest number has dropped, or that no longer holds our newest segment, is a break. */
+      const top = p.seq + p.ents.length - 1;
+      const restarted = lastTop !== null && top < lastTop - 3;
+      let fresh;
+      if (firstPoll) { fresh = p.ents.slice(-FIRST); firstPoll = false; }
+      else if (restarted) { fresh = p.ents.slice(-FIRST); discNext = true; tell('the provider started the channel over (its numbering went from ' + lastTop + ' back to ' + top + '); carrying on from the new video'); }
+      else { let li = -1; for (let i = p.ents.length - 1; i >= 0; i--) if (p.ents[i].line === lastLine) { li = i; break; } if (li < 0 && lastLine) discNext = true; fresh = p.ents.slice(li + 1); }
+      lastTop = top;
       let got = 0;
       for (const e of fresh) {
         if (stopped) return;
@@ -132,7 +133,7 @@ module.exports = function capture(input, dir, o) {
         const n = nextN++;
         const f = path.join(dir, 's' + n + '.ts');
         try { fs.writeFileSync(f + '.tmp', buf); fs.renameSync(f + '.tmp', f); } catch (err) { say('could not write a segment: ' + err.message); return end(1); }
-        markSeen(e.line);
+        lastLine = e.line;
         ents.push({ n, dur: e.dur, disc: discNext || e.disc }); discNext = false;
         trim();
         try { writeIndex(); } catch (err) { say('could not write the playlist: ' + err.message); return end(1); }

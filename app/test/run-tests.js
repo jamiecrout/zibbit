@@ -1249,7 +1249,7 @@ async function capCheck() {
   const out = await new Promise((res) => { let o = ''; const c = spawn(process.execPath, [path.join(__dirname, 'capture.js')], { stdio: ['ignore', 'pipe', 'inherit'] }); c.stdout.on('data', (d) => { o += d; }); c.on('close', () => res(o)); });
   const rows = out.split('\n').filter((l) => /^  (ok|FAIL) /.test(l));
   rows.forEach((l) => ok(l.startsWith('  ok'), l.slice(7)));
-  ok(rows.length === 18, 'all eighteen buffer checks ran');
+  ok(rows.length === 19, 'all nineteen buffer checks ran');
 }
 
 async function scanCheck() {
