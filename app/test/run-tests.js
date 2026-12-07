@@ -1140,6 +1140,33 @@ async function pinCheck() {
   let took = null; for (let k = 0; k < 8 && !took; k++) { const c = only.choose('s|4', ['a'], list('a', 5 + k), now += 2000); if (!c.kept) took = c; }
   ok(took && took.host === 'a', 'if it is the only server answering it is used again after a while');
   ok(pins().choose('s|5', ['a', 'b'], list('a', 1) + '\nhttp://b/x', 5).event === null, 'a list that already mixes servers is left alone');
+
+  /* once pinned, the playlist is asked of the pinned server's own address (the balancer's redirect target) */
+  const w = pins(); now = 0;
+  w.choose('s|6', ['a'], list('a', 10), now += 1000);
+  ok(w.direct('s|6', 'http://prov/c.m3u8', now) === null, 'before the pinned server has been seen answering at its own address there is nothing to ask');
+  w.noteAnswer('s|6', 'http://prov/c.m3u8', 'http://a/c.m3u8', 'a', 15, now);
+  ok(w.direct('s|6', 'http://prov/c.m3u8', now).url === 'http://a/c.m3u8', 'after that its own address is what is asked');
+  ok(w.direct('s|6', 'http://prov/other.m3u8', now) === null, 'only for the playlist it was learned from');
+  w.noteAnswer('s|6', 'http://prov/c.m3u8', 'http://b/c.m3u8', 'b', 15, now);
+  ok(w.direct('s|6', 'http://prov/c.m3u8', now).url === 'http://a/c.m3u8', 'an answer from a server that is not the pinned one teaches nothing');
+  w.noteAnswer('s|6', 'http://prov/c.m3u8', 'http://prov/c.m3u8', 'a', 15, now);
+  ok(w.direct('s|6', 'http://prov/c.m3u8', now) !== null, 'and an answer that was not redirected changes nothing');
+  for (let k = 0; k < 5; k++) { now += 2000; w.noteAnswer('s|6', 'http://prov/c.m3u8', 'http://a/c.m3u8', 'a', 16 + k, now); }
+  ok(w.direct('s|6', 'http://prov/c.m3u8', now) !== null, 'while its list keeps advancing it keeps being asked, however long that is');
+  w.directFailed('s|6', now);
+  w.noteAnswer('s|6', 'http://prov/c.m3u8', 'http://a/c.m3u8', 'a', 30, now + 14000); // answers from the balancer meanwhile came from it and moved on
+  ok(w.direct('s|6', 'http://prov/c.m3u8', now + 1000) === null && w.direct('s|6', 'http://prov/c.m3u8', now + 16000) !== null, 'when its address fails the provider is asked again for 15 s, then its address is tried again');
+  /* it keeps answering but the list stops moving: the balancer is asked, and the first answer from another server takes over at once */
+  const z = pins(); now = 0;
+  z.choose('s|7', ['a'], list('a', 10), now += 1000); z.noteAnswer('s|7', 'o', 'http://a/c.m3u8', 'a', 15, now);
+  for (let k = 0; k < 3; k++) { now += 2000; z.noteAnswer('s|7', 'o', 'http://a/c.m3u8', 'a', 15, now); z.choose('s|7', ['a'], list('a', 10), now); }
+  ok(z.direct('s|7', 'o', now) !== null, 'a list that has been still for 6 s is still asked');
+  now += 9000;
+  ok(z.direct('s|7', 'o', now) === null, 'one still for over 12 s is not asked again');
+  const sw = z.choose('s|7', ['b'], list('b', 16), now);
+  ok(sw.event === 'switch' && sw.host === 'b', 'and the next list from another server is taken straight away');
+  ok(z.direct('s|7', 'o', now) === null, 'the old server\'s address is forgotten after the move');
 }
 
 /* ---- one numbering for a channel across the buffer and the provider's own list ---- */
@@ -1207,6 +1234,14 @@ async function recGapCheck() {
   for (const l of rows) ok(l.startsWith('ok'), l.slice(5));
 }
 /* the resolution scan: who it may probe, when it must stop, what it remembers */
+async function pinBalCheck() {
+  console.log('\nprovider server pinning, against a balancer that picks a server at random');
+  const out = await new Promise((res) => { let o = ''; const c = spawn(process.execPath, [path.join(__dirname, 'pin-balancer.js')], { stdio: ['ignore', 'pipe', 'inherit'] }); c.stdout.on('data', (d) => { o += d; }); c.on('close', () => res(o)); });
+  const rows = out.split('\n').filter((l) => /^  (ok|FAIL) /.test(l));
+  rows.forEach((l) => ok(l.startsWith('  ok'), l.slice(7)));
+  ok(rows.length === 7, 'all seven balancer checks ran');
+}
+
 async function scanCheck() {
   console.log('\nresolution scan');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zscan-'));
@@ -1267,4 +1302,4 @@ async function playerCheck() {
   }
 }
 
-main().then(upgradeCheck).then(pinCheck).then(bridgeCheck).then(carryCheck).then(recGapCheck).then(scanCheck).then(playerCheck).then(keyCheck).then(strayCheck).then(() => { console.log(`\n${pass} passed, ${failN} failed`); if (failN) process.exit(1); }).catch((e) => { console.error(e); process.exit(1); });
+main().then(upgradeCheck).then(pinCheck).then(bridgeCheck).then(carryCheck).then(recGapCheck).then(pinBalCheck).then(scanCheck).then(playerCheck).then(keyCheck).then(strayCheck).then(() => { console.log(`\n${pass} passed, ${failN} failed`); if (failN) process.exit(1); }).catch((e) => { console.error(e); process.exit(1); });

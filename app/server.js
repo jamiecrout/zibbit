@@ -1154,7 +1154,7 @@ function rewritePlaylistCore(text, baseUrl, meta) {
   }).join('\n');
 }
 
-const segPins = require('./pin.js')();
+const segPins = require('./pin.js')({ switchMs: +process.env.PIN_SWITCH_MS || undefined }); // PIN_SWITCH_MS: for the tests only
 const phSaid = new Map();
 const directBridge = require('./bridge.js')({ endOf: (k) => transcode.endOf(k), mark: (k, n, d, at) => transcode.directMark(k, n, d, at), note: (what, k) => {
   const now = Date.now(), i = k.lastIndexOf('-'), pv = providers.get(k.slice(0, i)), sid = k.slice(i + 1);
@@ -1361,6 +1361,48 @@ async function guardedFetch(url, opts) {
   throw new Error('too many redirects');
 }
 
+/* the number of the newest segment a media list names (null when it does not say) */
+function listTop(text) {
+  const m = /#EXT-X-MEDIA-SEQUENCE:(\d+)/.exec(text); if (!m) return null;
+  const n = (text.match(/^#EXTINF/gm) || []).length;
+  return n ? +m[1] + n - 1 : null;
+}
+const directSaid = new Map();
+function directNote(meta, d, what, now) {
+  const k = meta.p + '|' + meta.s + '|' + what;
+  if (now - (directSaid.get(k) || 0) < 60000) return;
+  if (directSaid.size > 500) directSaid.clear(); directSaid.set(k, now);
+  const pv = providers.get(meta.p);
+  console.log(`[zibbit] ${new Date(now).toISOString().replace('T', ' ').slice(0, 19)}Z ${pv ? pv.name : meta.p}: channel ${meta.s} ${what}`);
+}
+/* A pinned channel's playlist is asked of the pinned server's own address, not the provider's balancer, which answers each request from a
+   server of its own choosing (see pin.js). Null when that does not apply or did not work: the caller then asks the balancer as usual. */
+async function askPinned(dk, url, meta, ac) {
+  const now = Date.now(), d = segPins.direct(dk, url, now); if (!d) return null;
+  let why = '';
+  try {
+    const r = await guardedFetch(d.url, { headers: { 'User-Agent': UA }, signal: AbortSignal.any([ac.signal, AbortSignal.timeout(3000)]) });
+    const text = r.ok ? await r.text() : '';
+    if (text.trimStart().startsWith('#EXTM3U') && !/#EXT-X-STREAM-INF/.test(text)) {
+      if (!d.said) { d.said = true; directNote(meta, d, `playlists now come straight from server ${d.host}, not through the provider's balancer, so one server answers every time`, now); }
+      return { text, finalUrl: r.finalUrl || d.url };
+    }
+    why = r.ok ? 'it did not send a playlist' : 'HTTP ' + r.status;
+  } catch (e) {
+    if (ac.signal.aborted) throw e;
+    why = cleanErr(e);
+  }
+  segPins.directFailed(dk, now); d.said = false;
+  directNote(meta, d, `could not get its playlist straight from server ${d.host} (${why}); the provider's balancer is asked again for a while`, now);
+  return null;
+}
+function sendPlaylist(res, text, finalUrl, meta, dk, url) {
+  const out = rewritePlaylist(text, finalUrl, meta);
+  res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+  if (dk && !/#EXT-X-ENDLIST/.test(text) && !/#EXT-X-STREAM-INF/.test(text)) segPins.noteAnswer(dk, url, finalUrl, hostOf(finalUrl), listTop(text), Date.now());
+  return res.end(out);
+}
+
 let segAltUsed = 0;
 const refused = new Map(); // provider|channel -> { until, status }: when a 403 or 429 was last seen
 async function pipeUpstream(req, res, url, meta) {
@@ -1377,6 +1419,10 @@ async function pipeUpstream(req, res, url, meta) {
        several times a second does not get in, and only looks like hammering to the provider */
     const dk = meta.s && meta.k !== 'vod' ? meta.p + '|' + meta.s : null, dn = dk && refused.get(dk);
     if (dn && dn.until > t0) { done(); res.writeHead(dn.status, { 'Content-Type': 'text/plain', 'Retry-After': String(Math.ceil((dn.until - t0) / 1000)) }); return res.end('the provider refused this channel a moment ago'); }
+    if (dk && /\.m3u8(\?|$)/i.test(url)) {
+      const pd = await askPinned(dk, url, meta, ac);
+      if (pd) return sendPlaylist(res, pd.text, pd.finalUrl, meta, dk, url);
+    }
     let r = null, firstErr = null;
     const alts = meta.alts && meta.alts.length ? meta.alts : null;
     try { r = await guardedFetch(url, { headers, signal: ac.signal }); } catch (e) { if (!alts || e.name === 'AbortError' || res.destroyed || e.refused) throw e; firstErr = e; }
@@ -1433,10 +1479,7 @@ async function pipeUpstream(req, res, url, meta) {
     if (meta.k === 'vod' && (!r.ok || /html|json|text|xml/i.test(ct))) { const pv = providers.get(meta.p); console.log(`[zibbit] ${pv ? pv.name : meta.p}: ${meta.what || 'file'} came back HTTP ${r.status}${ct ? ' (' + ct.split(';')[0] + ')' : ''}, not a video file`); }
     if (r.ok && (/mpegurl/i.test(ct) || /\.m3u8(\?|$)/i.test(finalUrl))) {
       const text = await r.text();
-      if (text.trimStart().startsWith('#EXTM3U')) {
-        res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
-        return res.end(rewritePlaylist(text, finalUrl, meta));
-      }
+      if (text.trimStart().startsWith('#EXTM3U')) return sendPlaylist(res, text, finalUrl, meta, dk, url);
       res.writeHead(r.status, { 'Content-Type': ct || 'text/plain' });
       return res.end(text);
     }
