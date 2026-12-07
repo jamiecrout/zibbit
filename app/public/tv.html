@@ -1400,8 +1400,8 @@ function lsOff() {
   const gd = $('#guide'); gd.classList.remove('ls'); if (S.mode !== 'vod') $('#wall').hidden = true;
   if (S.items.length) { layoutGuide(); renderGuide(); }
 }
-async function doSearch() {
-  const q = await osk({ title: 'Search channels', value: liveQ, okLabel: 'Search', hint: 'Searches the groups you chose, in every provider.' });
+async function doSearch(pre) { // pre: text to start with ("Find this channel"); the cursor then starts on Search
+  const q = await osk({ title: 'Search channels', value: pre != null ? pre : liveQ, okLabel: 'Search', hint: 'Searches the groups you chose, in every provider.', focusOk: pre != null });
   if (!q || !q.trim()) return;
   liveQ = q.trim();
   toast('Searching…', 12000);
@@ -1415,6 +1415,7 @@ async function doSearch() {
   showResults(secs, liveQ, 'Search');
 }
 function showResults(secs, q, label) { // the result tiles, whichever search made them
+  if (fullscreen) setFullscreen(false); // a search started from the full screen menu shows its results in the guide
   LS.on = true; LS.q = q; LS.secs = secs; LS.i = 0; LS.top = 0; LS.cards.clear();
   LS.flat = []; for (const r of secs) for (const c of r.items) LS.flat.push({ p: r.p, pn: r.pn, c });
   $('#guide').classList.add('ls'); gmsg(null); $('#wall').hidden = false;
@@ -1426,6 +1427,18 @@ function airingNow(pid, sid) {
   const hit = G.cache.get(pid + ':' + sid), now = Date.now() / 1000;
   const p = hit && hit.v && hit.v.find((x) => x[0] <= now && now < x[1]);
   return p ? String(p[2] || '').trim() : '';
+}
+/* a channel's name as a search would want it: no superscript tags, country prefix, [tags] or quality words ("US: ESPN HD ᴿᴬᵂ" -> "ESPN") */
+function searchName(n) {
+  return String(n || '').replace(/[²³¹ʰ-ʸˠ-ˤᴬ-ᵪᵸᶛ-ᶿ⁰ⁱ⁴-₎ₐ-ₜ]+/g, ' ').replace(/[\[(][^\])]*[\])]/g, ' ').replace(/^\s*\|?[A-Za-z]{2,3}\|?\s*[:|]\s*/, '')
+    .replace(/\b(?:UHD|FHD|HD|SD|4K|8K|HEVC|H\.?265|RAW|50FPS|60FPS)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+}
+/* "Find": what to look for, from a channel (fullscreen menu and guide menu share this) */
+function findMenu(c, nowT) {
+  const m = listMenu('Find');
+  if (nowT) m.row('This show, on now', () => progSearch(nowT, c));
+  m.row('This channel', () => doSearch(searchName(c.n)));
+  m.finish(); return m;
 }
 /* "Find this show": the title is pre-filled and can be edited; the answer is the channels that have it on right now, every provider with a guide. For when this channel is not behaving. */
 async function progSearch(title, cur) {
@@ -1751,6 +1764,7 @@ function channelMenu() {
   const m = listMenu(it.n);
   const nowT = airingNow(pid, it.s);
   if (nowT) m.row('Find this show', () => progSearch(nowT, { p: pid, s: it.s }));
+  m.row('Find this channel', () => doSearch(searchName(it.n)));
   m.row(b && b.favs.has(it.s) ? 'Remove from favorites' : 'Add to favorites', async () => {
     const on = await toggleFav(pid, it.s);
     if (on === false && S.sel.k === 'fav') { S.items = S.items.filter((x) => x.s !== it.s); S.total--; G.i = Math.min(G.i, Math.max(0, S.items.length - 1)); if (!S.items.length) gmsg('No favorites yet', 'Hold OK on a channel to add one.'); updateToolbar(); renderGuide(); }
@@ -1815,9 +1829,13 @@ async function fsMenu() { // one flat row: favorite, the last few channels, clea
   let m;
   const list = [];
   const nowT = c ? airingNow(c.p, c.s) : '';
-  if (nowT) list.push({ icon: '🔍', label: 'Find this show', sub: shortText(nowT, 22), act: () => { m.close(); progSearch(nowT, c); } });
+  if (c) list.push({ icon: '🔍', label: 'Find', sub: 'show or channel', act: () => { m.close(); findMenu(c, nowT); } });
   if (S.rw && behindLive() > 5) list.push({ icon: '⏭', label: 'Go live', act: () => { m.close(); goLive(); } });
-  for (const t of recTiles(() => m.close(), true)) list.push(t);
+  { // recording: one tile, opening its choices (while one is running it is simply Stop)
+    const rt = recTiles(() => {}, true);
+    if (rt.length && recHere()) list.push({ icon: rt[0].icon, label: rt[0].label, sub: rt[0].sub, act: () => { m.close(); rt[0].act(); } });
+    else if (rt.length) list.push({ icon: '●', label: 'Record', act: () => { m.close(); const rm = listMenu('Record'); for (const t of rt) rm.row(t.sub ? `${t.label}   ·   ${t.sub}` : t.label, t.act); rm.finish(); } });
+  }
   if (c && b) list.push({ icon: fav ? '★' : '☆', label: fav ? 'Remove favorite' : 'Add favorite', act: async () => { m.close(); await toggleFav(c.p, c.s); } });
   const rec = await recentVisible();
   for (const r of rec) {
