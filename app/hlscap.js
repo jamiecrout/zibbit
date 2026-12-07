@@ -12,7 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const { EventEmitter } = require('events');
 
-const FIRST = 3;            // segments taken from the list when it starts: the newest few, so playback begins near live
+const FIRST = 2;            // segments taken from the list when it starts: the newest few, so playback begins near live
 const GIVE_UP_MS = 30000;   // the provider has not given a usable list for this long: end (the buffer then restarts or plays direct)
 const SEEN_MAX = 400;
 
