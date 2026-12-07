@@ -1384,7 +1384,7 @@ async function askPinned(dk, url, meta, ac) {
     const r = await guardedFetch(d.url, { headers: { 'User-Agent': UA }, signal: AbortSignal.any([ac.signal, AbortSignal.timeout(3000)]) });
     const text = r.ok ? await r.text() : '';
     if (text.trimStart().startsWith('#EXTM3U') && !/#EXT-X-STREAM-INF/.test(text)) {
-      if (!d.said) { d.said = true; directNote(meta, d, `playlists now come straight from server ${d.host}, not through the provider's balancer, so one server answers every time`, now); }
+      if (!d.said) { d.said = true; directNote(meta, d, `playlists now come straight from server ${d.host}, not through the provider's balancer, so one server answers every time (${(text.match(/^#EXTINF/gm) || []).length} segments, ${Buffer.byteLength(text)} bytes; the server says length ${r.headers.get('content-length') || 'none'}, encoding ${r.headers.get('content-encoding') || 'none'}, ${r.headers.get('transfer-encoding') || 'no transfer-encoding'})`, now); }
       return { text, finalUrl: r.finalUrl || d.url };
     }
     why = r.ok ? 'it did not send a playlist' : 'HTTP ' + r.status;
@@ -1399,7 +1399,7 @@ async function askPinned(dk, url, meta, ac) {
 function sendPlaylist(res, text, finalUrl, meta, dk, url) {
   const out = rewritePlaylist(text, finalUrl, meta);
   res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
-  if (dk && !/#EXT-X-ENDLIST/.test(text) && !/#EXT-X-STREAM-INF/.test(text)) segPins.noteAnswer(dk, url, finalUrl, hostOf(finalUrl), listTop(text), Date.now());
+  if (dk && meta.k !== 'ingest' && !/#EXT-X-ENDLIST/.test(text) && !/#EXT-X-STREAM-INF/.test(text)) segPins.noteAnswer(dk, url, finalUrl, hostOf(finalUrl), listTop(text), Date.now());
   return res.end(out);
 }
 
@@ -1419,7 +1419,10 @@ async function pipeUpstream(req, res, url, meta) {
        several times a second does not get in, and only looks like hammering to the provider */
     const dk = meta.s && meta.k !== 'vod' ? meta.p + '|' + meta.s : null, dn = dk && refused.get(dk);
     if (dn && dn.until > t0) { done(); res.writeHead(dn.status, { 'Content-Type': 'text/plain', 'Retry-After': String(Math.ceil((dn.until - t0) / 1000)) }); return res.end('the provider refused this channel a moment ago'); }
-    if (dk && /\.m3u8(\?|$)/i.test(url)) {
+    /* not for the buffer's own reader (k: 'ingest'): on the live provider ffmpeg's feed failed within seconds on both channels it was tried on
+       ("Will reconnect at 1025 ... End of file", then no buffer) while the same lists worked for the player; the cause is not found, so that reader
+       asks the balancer exactly as before */
+    if (dk && meta.k !== 'ingest' && /\.m3u8(\?|$)/i.test(url)) {
       const pd = await askPinned(dk, url, meta, ac);
       if (pd) return sendPlaylist(res, pd.text, pd.finalUrl, meta, dk, url);
     }
