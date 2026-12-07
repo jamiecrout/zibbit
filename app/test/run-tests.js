@@ -560,6 +560,16 @@ async function main() {
     ok(r.status === 200 && r.j.guide === 'alpha.us', 'copying from a channel that has its own guide works both ways');
     r = await A('POST', '/api/p/alpha-tv/epg-link', { s: '102', from: '999999' });
     ok(r.status === 404, 'copying from an unknown channel is refused');
+    r = await A('GET', '/api/p/alpha-tv/airing?q=alpha%20now');
+    ok(r.status === 200 && r.j.total === 2 && r.j.items.every((c) => c.pg === 'Alpha Now' && c.pe > Date.now() / 1000) && r.j.items.map((c) => c.s).sort().join() === '101,102', 'searching what is on now finds the channels airing a matching program');
+    r = await A('GET', '/api/p/alpha-tv/airing?q=NOW,%20alp');
+    ok(r.j.total === 2, 'the words can be in any order, any case, and the last may be partial');
+    r = await A('GET', '/api/p/alpha-tv/airing?q=alpha&not=101');
+    ok(r.j.total === 1 && r.j.items[0].s === '102', 'the channel that is giving trouble can be left out');
+    r = await A('GET', '/api/p/alpha-tv/airing?q=nothing%20like%20this');
+    ok(r.status === 200 && r.j.total === 0 && r.j.items.length === 0, 'a program that is not on now finds nothing');
+    r = await A('GET', '/api/p/alpha-tv/airing?q=');
+    ok(r.status === 200 && r.j.total === 0, 'an empty search finds nothing');
     /* movies and shows */
     r = await A('GET', '/api/p/alpha-tv/vod-cats');
     ok(r.status === 200 && r.j.supported && r.j.movies.length === 2 && r.j.movies[0].name === 'ACTION 4K' && r.j.movies[0].count === 1 && r.j.shows.length === 1 && r.j.movieTotal === 3, 'movie and show categories come back with plain names and counts');

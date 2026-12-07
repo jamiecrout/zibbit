@@ -1783,6 +1783,30 @@ async function handleProviderApi(req, res, p, action, url, st, user) {
     ids.forEach((id, i) => { out[id] = lists[i].map((e) => [e.start, e.end, String(e.title || '').slice(0, 120)]); });
     return json(res, 200, out);
   }
+  if (action === 'airing' && req.method === 'GET') {
+    /* channels in this person's groups and favorites that have a program matching ?q= on right now (each word the start of a word in the title, any order, case and punctuation ignored).
+       Only what the guide data already in memory says: nothing is fetched, and a provider with no guide of its own answers with none. */
+    const words = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, ' ').split(/\s+/).filter(Boolean);
+    const toks = words(url.searchParams.get('q'));
+    if (!toks.length || !guideUrls(p)) return json(res, 200, { items: [], total: 0 });
+    ensureGuide(p);
+    const cat = await getCatalog(p);
+    const hid = new Set(ps.hidden), skip = String(url.searchParams.get('not') || '');
+    const A = adultSets(req, user, p, 'live', cat.categories);
+    const seen = new Set(), items = [], now = Date.now() / 1000;
+    const consider = (ch) => {
+      if (!ch || seen.has(ch.s) || ch.s === skip || hid.has(ch.s) || (A.hide.size && A.hide.has(ch.c))) return;
+      seen.add(ch.s);
+      const l = externalList(p, ch.s);
+      const cur = l && l.find((e) => e.start <= now && now < e.end);
+      if (!cur) return;
+      const t = words(cur.title);
+      if (toks.every((w) => t.some((x) => x.startsWith(w)))) items.push({ ...slim(p, ch), pg: String(cur.title || '').slice(0, 120), pe: cur.end });
+    };
+    for (const g of ps.groups || []) for (const ch of cat.byCat.get(g) || []) consider(ch);
+    for (const s of ps.favorites || []) consider(cat.byId.get(String(s)));
+    return json(res, 200, { items: items.slice(0, 40), total: items.length });
+  }
   if (action === 'vod-cats' && req.method === 'GET') {
     if (!vod.supported(p)) return json(res, 200, { supported: false, movies: [], shows: [] });
     const kinds = url.searchParams.get('kind') ? [url.searchParams.get('kind')] : ['movie', 'show'];

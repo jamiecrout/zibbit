@@ -560,7 +560,7 @@ const S = {
   triedTs: false, netRetries: 0, mediaRetries: 0, epg: [], playSeq: 0, needTap: false, wake: null, truncated: false,
   timers: { pause: null, hidden: null, waiting: null, fs: null }, loadSeq: 0
 };
-const settings = Object.assign({ pauseStop: 120, hiddenStop: 120, cc: 0, ccSize: 1, uiSize: 1, resume: 0 }, (() => { try { return JSON.parse(store.get('tv.settings')) || {}; } catch { return {}; } })());
+const settings = Object.assign({ pauseStop: 120, hiddenStop: 120, cc: 0, ccSize: 1, uiSize: 1, resume: 0, autoFs: 0 }, (() => { try { return JSON.parse(store.get('tv.settings')) || {}; } catch { return {}; } })());
 const saveSettings = () => store.set('tv.settings', JSON.stringify(settings));
 const TV_BUILD = 'nov11-i'; let sizeFoot = null;
 const UI_SIZES = [[0, 'Small'], [1, 'Medium'], [2, 'Large']]; // Medium is the stylesheet's own size; the others only add a class (see html.sz0 / html.sz2)
@@ -1410,11 +1410,39 @@ async function doSearch() {
   $('#toast').hidden = true;
   const secs = res.filter((r) => r.items.length);
   if (!secs.length) return toast(`No channel matches “${liveQ}”`);
-  LS.on = true; LS.q = liveQ; LS.secs = secs; LS.i = 0; LS.top = 0; LS.cards.clear();
+  showResults(secs, liveQ, 'Search');
+}
+function showResults(secs, q, label) { // the result tiles, whichever search made them
+  LS.on = true; LS.q = q; LS.secs = secs; LS.i = 0; LS.top = 0; LS.cards.clear();
   LS.flat = []; for (const r of secs) for (const c of r.items) LS.flat.push({ p: r.p, pn: r.pn, c });
   $('#guide').classList.add('ls'); gmsg(null); $('#wall').hidden = false;
-  $('#hl').dataset.base = `Search “${liveQ}”  ·  ${LS.flat.length} channels  ·  OK previews, hold OK for favorites`;
+  $('#hl').dataset.base = `${label} “${q}”  ·  ${LS.flat.length} channels  ·  OK previews, hold OK for favorites`;
   renderTree(); setZone('guide');
+}
+/* what is on a channel right now, from the guide rows already loaded for it; '' when unknown */
+function airingNow(pid, sid) {
+  const hit = G.cache.get(pid + ':' + sid), now = Date.now() / 1000;
+  const p = hit && hit.v && hit.v.find((x) => x[0] <= now && now < x[1]);
+  return p ? String(p[2] || '').trim() : '';
+}
+/* "Find this show": the title is pre-filled and can be edited; the answer is the channels that have it on right now, every provider with a guide. For when this channel is not behaving. */
+async function progSearch(title, cur) {
+  const q = await osk({ title: 'Find this show', value: title || '', okLabel: 'Search', hint: 'Looks for it on right now, in your groups and favorites, on every provider with a guide.' });
+  if (!q || !q.trim()) return;
+  const qq = q.trim(), enc = encodeURIComponent(qq);
+  toast('Searching…', 12000);
+  const res = await Promise.all(S.providers.map(async (p) => {
+    try {
+      const skip = cur && cur.p === p.id ? '&not=' + encodeURIComponent(cur.s) : ''; // not the channel that is giving trouble
+      const [j] = await Promise.all([api(`/api/p/${p.id}/airing?q=${enc}${skip}`), ensureBoot(p.id)]);
+      return { p: p.id, pn: p.name, items: j.items, total: j.total };
+    } catch { return { p: p.id, pn: p.name, items: [], total: 0 }; }
+  }));
+  $('#toast').hidden = true;
+  const secs = res.filter((r) => r.items.length);
+  if (!secs.length) return toast(`“${qq}” isn’t on right now in your groups`);
+  if (fullscreen) setFullscreen(false);
+  showResults(secs, qq, 'On now');
 }
 /* the results: square tiles in rows, one block per provider, so it is always clear whose channel you are on */
 function lsTile(t) {
@@ -1509,6 +1537,7 @@ function openSettings() {
   const optLabel = (opts, key) => () => (opts.find((o) => o[0] === settings[key]) || opts[0])[1];
   const first = row('Captions', () => (settings.cc ? 'On' : 'Off'), () => { settings.cc = settings.cc ? 0 : 1; saveSettings(); drawCC(); });
   row('Caption size', () => CC_SIZES[settings.ccSize][0], (d) => { settings.ccSize = (settings.ccSize + d + CC_SIZES.length) % CC_SIZES.length; saveSettings(); sizeCaptions(); });
+  row('Full screen after 30 s idle', () => (settings.autoFs ? 'On' : 'Off'), () => { settings.autoFs = settings.autoFs ? 0 : 1; saveSettings(); lastKeyAt = Date.now(); });
   row('Play the last channel on start', () => (settings.resume ? 'On' : 'Off'), () => { settings.resume = settings.resume ? 0 : 1; saveSettings(); });
   row('Stop the stream when paused', optLabel(PAUSE_OPTS, 'pauseStop'), opt(PAUSE_OPTS, 'pauseStop'));
   row('Text and layout size', () => (UI_SIZES.find((x) => x[0] === settings.uiSize) || UI_SIZES[1])[1], (d) => {
@@ -1718,6 +1747,8 @@ function channelMenu() {
   const it = S.items[G.i]; if (!it || !S.sel) return;
   const pid = S.sel.p, b = bootOf(pid);
   const m = listMenu(it.n);
+  const nowT = airingNow(pid, it.s);
+  if (nowT) m.row('Find this show', () => progSearch(nowT, { p: pid, s: it.s }));
   m.row(b && b.favs.has(it.s) ? 'Remove from favorites' : 'Add to favorites', async () => {
     const on = await toggleFav(pid, it.s);
     if (on === false && S.sel.k === 'fav') { S.items = S.items.filter((x) => x.s !== it.s); S.total--; G.i = Math.min(G.i, Math.max(0, S.items.length - 1)); if (!S.items.length) gmsg('No favorites yet', 'Hold OK on a channel to add one.'); updateToolbar(); renderGuide(); }
@@ -1781,8 +1812,10 @@ async function fsMenu() { // one flat row: favorite, the last few channels, clea
   const b = c && bootOf(c.p), fav = !!(b && b.favs.has(c.s));
   let m;
   const list = [];
+  const nowT = c ? airingNow(c.p, c.s) : '';
+  if (nowT) list.push({ icon: '🔍', label: 'Find this show', sub: shortText(nowT, 22), act: () => { m.close(); progSearch(nowT, c); } });
   if (S.rw && behindLive() > 5) list.push({ icon: '⏭', label: 'Go live', act: () => { m.close(); goLive(); } });
-  for (const t of recTiles(() => m.close())) list.push(t);
+  for (const t of recTiles(() => m.close(), true)) list.push(t);
   if (c && b) list.push({ icon: fav ? '★' : '☆', label: fav ? 'Remove favorite' : 'Add favorite', act: async () => { m.close(); await toggleFav(c.p, c.s); } });
   const rec = await recentVisible();
   for (const r of rec) {
@@ -1904,8 +1937,15 @@ function handle(k, e) {
   return false;
 }
 let okHold = null, okSwallow = false;
-let lastKeyAt = 0; // when the person last pressed anything
+let lastKeyAt = Date.now(); // when the person last pressed anything
 const byPerson = () => Date.now() - lastKeyAt < 2500;
+/* with "Full screen after 30 s idle" on: a live channel playing in the preview goes full screen once nothing has been pressed for 30 s */
+const AUTO_FS_MS = 30000;
+setInterval(() => {
+  if (!settings.autoFs || fullscreen || S.mode !== 'tv' || S.vod || CARRY || MODALS.length || !$('#gate').hidden) return;
+  if (!S.current || !S.playing || document.hidden || Date.now() - lastKeyAt < AUTO_FS_MS) return;
+  setFullscreen(true);
+}, 1000);
 document.addEventListener('keyup', (e) => { lastKeyAt = Date.now();
   if (e.key === 'Enter' || e.key === ' ') okSwallow = false;
   if (SC.dir && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); scrubEnd(); return; }
@@ -2581,7 +2621,7 @@ function curProg() { // what the guide says is on this channel now, when it is k
 }
 const shortText = (s, n) => (String(s || '').length > n ? String(s).slice(0, n - 1) + '…' : String(s || ''));
 /* the tiles for recording the channel on screen; `close` closes the menu they are shown in */
-function recTiles(close) {
+function recTiles(close, noAll) {
   const c = S.current, out = [];
   if (!c || S.vod || !S.me || !S.me.rec || !S.rw) return out;
   const here = recHere();
@@ -2592,7 +2632,7 @@ function recTiles(close) {
     out.push({ icon: '●', label: 'Record this show', sub: shortText(prog[2] || 'Untitled', 22), act: () => { close(); recStart(into, prog[1] + 180, prog[2] || ''); } });
   }
   out.push({ icon: '●', label: 'Record from now', act: () => { close(); recStart(0, 0, prog ? prog[2] : ''); } });
-  if (span > 120) out.push({ icon: '⏮', label: 'Record all ' + fmtDur(span), sub: 'what is buffered', act: () => { close(); recStart(span, 0, prog ? prog[2] : ''); } });
+  if (span > 120 && !noAll) out.push({ icon: '⏮', label: 'Record all ' + fmtDur(span), sub: 'what is buffered', act: () => { close(); recStart(span, 0, prog ? prog[2] : ''); } });
   return out;
 }
 function actionRow() { // Down while the bar is up
