@@ -364,8 +364,10 @@ async function main() {
     ok(r.j.items.length === 2 && r.j.items.every((i) => /^\d+$/.test(i.s)), 'M3U channels have numeric ids');
     ok(!JSON.stringify(r.j).includes('127.0.0.1'), 'M3U stream addresses never reach the browser');
     const gamma = r.j.items.find((i) => i.n === 'Gamma Movies'), delta = r.j.items.find((i) => i.n === 'Delta Cinema');
+    await A('PUT', '/api/admin/settings', { rewindMinutes: 0 }); // the direct path is what is checked here; the rewind buffer has its own checks
     r = await A('GET', `/live/movie-list/${gamma.s}.m3u8`);
     ok(r.status === 200 && r.t.includes('#EXTM3U') && r.t.includes('/x/'), 'M3U HLS channel plays through the proxy with sealed segment URLs');
+    await A('PUT', '/api/admin/settings', { rewindMinutes: 60 });
     r = await A('GET', `/live/movie-list/${delta.s}.ts`);
     ok(r.status === 200 && r.t === 'TSDATA', 'M3U TS channel plays through the proxy');
 
@@ -1247,7 +1249,7 @@ async function capCheck() {
   const out = await new Promise((res) => { let o = ''; const c = spawn(process.execPath, [path.join(__dirname, 'capture.js')], { stdio: ['ignore', 'pipe', 'inherit'] }); c.stdout.on('data', (d) => { o += d; }); c.on('close', () => res(o)); });
   const rows = out.split('\n').filter((l) => /^  (ok|FAIL) /.test(l));
   rows.forEach((l) => ok(l.startsWith('  ok'), l.slice(7)));
-  ok(rows.length === 16, 'all sixteen buffer checks ran');
+  ok(rows.length === 18, 'all eighteen buffer checks ran');
 }
 
 async function scanCheck() {

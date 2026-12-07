@@ -10,7 +10,7 @@ let pass = 0, failN = 0;
 const ok = (c, msg) => { if (c) { pass++; console.log('  ok   ' + msg); } else { failN++; console.log('  FAIL ' + msg); } };
 
 async function scenario(mode) {
-  const T0 = Date.now() - 1e6, SEG = 1000;
+  const T0 = Date.now() - 1e6, SEG = mode === 'slow' ? 12000 : 1000, ONE = mode === 'slow'; // slow: one segment listed at a time, twelve seconds apart
   const st = { hits: new Map(), plHits: 0, mode, jump: 0, dead: false, ph: false };
   const prov = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
@@ -25,7 +25,7 @@ async function scenario(mode) {
       if (st.ph) { res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' }); return res.end('#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:600\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:600.0,\nseg/black.ts\n#EXT-X-ENDLIST\n'); }
       const top = Math.floor((Date.now() - T0) / SEG) + st.jump;
       let t = '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:' + (top - 4) + '\n';
-      for (let n = top - 4; n <= top; n++) t += `#EXTINF:1.0,\nseg/${n}.ts\n`;
+      for (let n = ONE ? top : top - 4; n <= top; n++) t += `#EXTINF:${SEG / 1000}.0,\nseg/${n}.ts\n`;
       res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' }); return res.end(t);
     }
     const sm = /^\/live\/u1\/p1\/seg\/(\d+|black)\.ts$/.exec(u.pathname);
@@ -104,6 +104,10 @@ async function scenario(mode) {
   ok(outage.back !== null && outage.back <= 15, `a provider that goes quiet longer than the stall limit and then comes back: the same channel carries on by itself (${outage.back} s)`);
   ok(!/could not be buffered/.test(outage.log), 'and it never falls out of the buffer into direct play on the way');
   ok(/rewind capture: the provider stopped giving a playlist/.test(outage.log) && /rewind capture: the provider is answering again after \d+ s/.test(outage.log), 'the outage and the recovery are each said once in the log');
+  const slow = await scenario('slow');
+  console.log(`  [slow] first list after ${slow.firstMs} ms with ${slow.firstSegs.length} segment(s), HTTP ${slow.first.status}`);
+  ok(slow.first.status === 200 && slow.firstSegs.length >= 1 && slow.firstMs < 5000, `a channel that lists one segment at a time, twelve seconds apart, starts playing from the first one (${slow.firstMs} ms)`);
+  ok(!/could not be buffered/.test(slow.log), 'and is not given up on and sent to direct play for want of a second segment');
   const broken = await scenario('broken');
   console.log(`  [broken] answered after ${broken.firstMs} ms, HTTP ${broken.first.status}`);
   ok(broken.firstMs < 20000, `a channel whose list never works is given up in well under the old 25 s (${broken.firstMs} ms)`);

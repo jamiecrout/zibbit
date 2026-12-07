@@ -201,10 +201,10 @@ function open(key, input, opts) {
     const gap = job.p && stalledAt.has(job.p) ? stalledAt.get(job.p) + RESTART_GAP_MS - Date.now() : 0;
     if (gap > 0) setTimeout(launch, gap); else launch();
     job.ready = new Promise((resolve, reject) => {
-      const t0 = Date.now();
+      const t0 = Date.now(), need = opts && opts.capture ? 1 : NEED_SEGMENTS; // the capture's source may list one segment at a time, ten seconds apart: the first is enough to start playing
       const tick = () => {
         if (job.dead) return reject(Object.assign(new Error(explain(job.err)), { detail: whole(job) }));
-        if (job.appended ? newestN(dir) >= job.baseN + NEED_SEGMENTS : segmentCount(dir) >= NEED_SEGMENTS) { job.started = true; return resolve(job); }
+        if (job.appended ? newestN(dir) >= job.baseN + need : segmentCount(dir) >= need) { job.started = true; return resolve(job); }
         if (Date.now() - t0 > (opts && opts.capture ? CAPTURE_START_MS : START_MS)) { stop(job, job.appended); return reject(Object.assign(new Error(explain(job.err) || 'the stream did not start sending video in time'), { detail: whole(job) })); }
         setTimeout(tick, 250);
       };
