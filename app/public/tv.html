@@ -560,7 +560,7 @@ const S = {
   triedTs: false, netRetries: 0, mediaRetries: 0, epg: [], playSeq: 0, needTap: false, wake: null, truncated: false,
   timers: { pause: null, hidden: null, waiting: null, fs: null }, loadSeq: 0
 };
-const settings = Object.assign({ pauseStop: 120, hiddenStop: 120, cc: 0, ccSize: 1, uiSize: 1, resume: 0, autoFs: 0 }, (() => { try { return JSON.parse(store.get('tv.settings')) || {}; } catch { return {}; } })());
+const settings = Object.assign({ pauseStop: 120, hiddenStop: 120, cc: 0, ccSize: 1, uiSize: 1, resume: 0, autoFs: 1 }, (() => { try { return JSON.parse(store.get('tv.settings')) || {}; } catch { return {}; } })());
 const saveSettings = () => store.set('tv.settings', JSON.stringify(settings));
 const TV_BUILD = 'nov11-i'; let sizeFoot = null;
 const UI_SIZES = [[0, 'Small'], [1, 'Medium'], [2, 'Large']]; // Medium is the stylesheet's own size; the others only add a class (see html.sz0 / html.sz2)
