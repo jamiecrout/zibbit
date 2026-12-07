@@ -1403,6 +1403,17 @@ function sendPlaylist(res, text, finalUrl, meta, dk, url) {
   return res.end(out);
 }
 
+const feedSeen = new Map();
+/* what the buffer's own reader (ffmpeg, through /__ingest/) is given: the first dozen answers in each minute for a channel, and every segment that
+   ended before its declared length. For finding out why a buffer does not start. */
+function feedNote(meta, what, always) {
+  const now = Date.now(), k = meta.p + '|' + meta.s; let c = feedSeen.get(k);
+  if (!c || now - c.at > 60000) { if (feedSeen.size > 300) feedSeen.clear(); c = { at: now, n: 0 }; feedSeen.set(k, c); }
+  if (!always && c.n++ >= 12) return;
+  const pv = providers.get(meta.p);
+  console.log(`[zibbit] ${new Date(now).toISOString().replace('T', ' ').slice(0, 19)}Z ${pv ? pv.name : meta.p}: channel ${meta.s} buffer feed: ${what}`);
+}
+
 let segAltUsed = 0;
 const refused = new Map(); // provider|channel -> { until, status }: when a 403 or 429 was last seen
 async function pipeUpstream(req, res, url, meta) {
@@ -1482,7 +1493,10 @@ async function pipeUpstream(req, res, url, meta) {
     if (meta.k === 'vod' && (!r.ok || /html|json|text|xml/i.test(ct))) { const pv = providers.get(meta.p); console.log(`[zibbit] ${pv ? pv.name : meta.p}: ${meta.what || 'file'} came back HTTP ${r.status}${ct ? ' (' + ct.split(';')[0] + ')' : ''}, not a video file`); }
     if (r.ok && (/mpegurl/i.test(ct) || /\.m3u8(\?|$)/i.test(finalUrl))) {
       const text = await r.text();
-      if (text.trimStart().startsWith('#EXTM3U')) return sendPlaylist(res, text, finalUrl, meta, dk, url);
+      if (text.trimStart().startsWith('#EXTM3U')) {
+        if (meta.k === 'ingest') feedNote(meta, `playlist HTTP ${r.status}, ${Buffer.byteLength(text)} bytes, ${(text.match(/^#EXTINF/gm) || []).length} segments, answered in ${Date.now() - t0} ms by ${hostOf(finalUrl)}`);
+        return sendPlaylist(res, text, finalUrl, meta, dk, url);
+      }
       res.writeHead(r.status, { 'Content-Type': ct || 'text/plain' });
       return res.end(text);
     }
@@ -1494,7 +1508,12 @@ async function pipeUpstream(req, res, url, meta) {
     res.writeHead(r.status, h);
     if (!r.body) return res.end();
     const rs = Readable.fromWeb(r.body);
-    rs.on('data', (d) => { if (ss) { ss.bytes += d.length; ss.last = Date.now(); } });
+    let fed = 0; const want = +r.headers.get('content-length') || 0, tFeed = Date.now();
+    if (meta.k === 'ingest') {
+      if (!r.ok) feedNote(meta, `segment HTTP ${r.status} from ${hostOf(finalUrl)}`, true);
+      res.on('close', () => { const short = want && fed < want; feedNote(meta, `segment HTTP ${r.status}, ${fed}${want ? ' of ' + want : ''} bytes in ${Date.now() - tFeed} ms (first byte after ${tFeed - t0} ms) from ${hostOf(finalUrl)}${short ? '; ENDED EARLY' : ''}`, short); });
+    }
+    rs.on('data', (d) => { fed += d.length; if (ss) { ss.bytes += d.length; ss.last = Date.now(); } });
     rs.on('error', () => res.destroy());
     rs.pipe(res);
   } catch (e) {
