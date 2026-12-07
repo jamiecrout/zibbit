@@ -22,6 +22,7 @@ const transcode = require('./transcode');
 const recorder = require('./recorder');
 const downloader = require('./downloader');
 const tablo = require('./tablo');
+const match = require('./match');
 
 const PORT = +(process.env.PORT || 8080);
 const CONFIG_DIR = path.resolve(process.env.CONFIG_DIR || path.join(__dirname, 'config'));
@@ -1718,7 +1719,7 @@ async function handleProviderApi(req, res, p, action, url, st, user) {
   if (action === 'channels' && req.method === 'GET') {
     const cat = await getCatalog(p);
     const q = (url.searchParams.get('q') || '').toLowerCase().trim();
-    let list, hiddenCount = 0;
+    let list, hiddenCount = 0, best = 0;
     const hid = new Set(ps.hidden);
     const wantHidden = url.searchParams.get('hidden') === '1';
     if (url.searchParams.get('fav')) {
@@ -1726,13 +1727,18 @@ async function handleProviderApi(req, res, p, action, url, st, user) {
     } else if (q) {
       const toks = q.split(/\s+/);
       const scope = url.searchParams.get('scope') === 'all' ? null : new Set(ps.groups);
-      list = [];
+      list = []; const sc = new Map();
       for (const ch of cat.channels) {
         if (scope && !scope.has(ch.c)) continue;
         if (hid.has(ch.s)) continue;
         const n = ch.n.toLowerCase(), d = dispName(ch.n).toLowerCase();
-        if (toks.every((t) => n.includes(t) || d.includes(t))) { list.push(ch); if (list.length >= 500) break; }
+        if (toks.every((t) => n.includes(t) || d.includes(t))) { list.push(ch); sc.set(ch.s, Math.max(1, match.score(q, ch.n, 'name'))); }
       }
+      /* closest first (exact, starts with, all the words, ...), shorter names ahead within a score, then the provider's own order; only then is the list cut */
+      const ix = new Map(list.map((c, i) => [c.s, i]));
+      list.sort((a, b) => sc.get(b.s) - sc.get(a.s) || match.words(a.n, 'name').length - match.words(b.n, 'name').length || ix.get(a.s) - ix.get(b.s));
+      best = list.length ? sc.get(list[0].s) : 0;
+      if (list.length > 500) list = list.slice(0, 500);
     } else {
       const cid = url.searchParams.get('cat') || '';
       if (cid === ALL_GROUPS) { // every ticked group, in the person's group order, each with their own channel order
@@ -1751,7 +1757,7 @@ async function handleProviderApi(req, res, p, action, url, st, user) {
     const A = adultSets(req, user, p, 'live', cat.categories);
     if (A.hide.size) list = list.filter((ch) => !A.hide.has(ch.c));
     const LIMIT = 25000; // a big provider has well over 10,000 channels; the list is drawn a screenful at a time, so only the download grows (about 1.5 MB for 14,000)
-    return json(res, 200, { total: list.length, truncated: list.length > LIMIT, hiddenCount, locked: !!(A.hide.size && A.hide.has(url.searchParams.get('cat') || '')), items: list.slice(0, LIMIT).map((ch) => slim(p, ch)) });
+    return json(res, 200, { best, total: list.length, truncated: list.length > LIMIT, hiddenCount, locked: !!(A.hide.size && A.hide.has(url.searchParams.get('cat') || '')), items: list.slice(0, LIMIT).map((ch) => slim(p, ch)) });
   }
   if (action === 'channel' && req.method === 'GET') {
     const cat = await getCatalog(p);
@@ -1801,11 +1807,13 @@ async function handleProviderApi(req, res, p, action, url, st, user) {
       const cur = l && l.find((e) => e.start <= now && now < e.end);
       if (!cur) return;
       const t = words(cur.title);
-      if (toks.every((w) => t.some((x) => x.startsWith(w)))) items.push({ ...slim(p, ch), pg: String(cur.title || '').slice(0, 120), pe: cur.end });
+      if (toks.every((w) => t.some((x) => x.startsWith(w)))) items.push({ ...slim(p, ch), pg: String(cur.title || '').slice(0, 120), pe: cur.end, sc: Math.max(1, match.score(url.searchParams.get('q'), cur.title, 'title')) });
     };
     for (const g of ps.groups || []) for (const ch of cat.byCat.get(g) || []) consider(ch);
     for (const s of ps.favorites || []) consider(cat.byId.get(String(s)));
-    return json(res, 200, { items: items.slice(0, 40), total: items.length });
+    items.sort((a, b) => b.sc - a.sc || a.pe - b.pe); // the closest title first; of equals, the one ending soonest
+    const best = items.length ? items[0].sc : 0;
+    return json(res, 200, { best, items: items.slice(0, 40).map(({ sc, ...rest }) => rest), total: items.length });
   }
   if (action === 'vod-cats' && req.method === 'GET') {
     if (!vod.supported(p)) return json(res, 200, { supported: false, movies: [], shows: [] });

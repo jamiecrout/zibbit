@@ -1407,10 +1407,10 @@ async function doSearch(pre) { // pre: text to start with ("Find this channel");
   toast('Searching…', 12000);
   const enc = encodeURIComponent(liveQ);
   const res = await Promise.all(S.providers.map(async (p) => {
-    try { const [j] = await Promise.all([api(`/api/p/${p.id}/channels?q=${enc}`), ensureBoot(p.id)]); return { p: p.id, pn: p.name, items: j.items.slice(0, 40), total: j.total }; } catch { return { p: p.id, pn: p.name, items: [], total: 0 }; }
+    try { const [j] = await Promise.all([api(`/api/p/${p.id}/channels?q=${enc}`), ensureBoot(p.id)]); return { p: p.id, pn: p.name, items: j.items.slice(0, 40), total: j.total, best: j.best || 0 }; } catch { return { p: p.id, pn: p.name, items: [], total: 0 }; }
   }));
   $('#toast').hidden = true;
-  const secs = res.filter((r) => r.items.length);
+  const secs = res.filter((r) => r.items.length).sort((a, b) => b.best - a.best); // the provider with the closest match first (a tie keeps the usual order)
   if (!secs.length) return toast(`No channel matches “${liveQ}”`);
   showResults(secs, liveQ, 'Search');
 }
@@ -1450,11 +1450,11 @@ async function progSearch(title, cur) {
     try {
       const skip = cur && cur.p === p.id ? '&not=' + encodeURIComponent(cur.s) : ''; // not the channel that is giving trouble
       const [j] = await Promise.all([api(`/api/p/${p.id}/airing?q=${enc}${skip}`), ensureBoot(p.id)]);
-      return { p: p.id, pn: p.name, items: j.items, total: j.total };
+      return { p: p.id, pn: p.name, items: j.items, total: j.total, best: j.best || 0 };
     } catch { return { p: p.id, pn: p.name, items: [], total: 0 }; }
   }));
   $('#toast').hidden = true;
-  const secs = res.filter((r) => r.items.length);
+  const secs = res.filter((r) => r.items.length).sort((a, b) => b.best - a.best); // the provider with the closest match first (a tie keeps the usual order)
   if (!secs.length) return toast(`“${qq}” isn’t on right now in your groups`);
   if (fullscreen) setFullscreen(false);
   showResults(secs, qq, 'On now');

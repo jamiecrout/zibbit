@@ -212,6 +212,20 @@ async function upgradeCheck() {
 })();
 
 async function main() {
+  { /* how close a name or title is to what was typed (app/match.js) */
+    const { score, words } = require('../match');
+    const sc = (q, n, k) => score(q, n, k || 'name');
+    ok(sc('espn', 'ESPN') === 5 && sc('espn', 'US: ESPN HD ᴿᴬᵂ') === 5 && sc('espn', '|UK| ESPN [FHD]') === 5, 'match: a name is exact once the country prefix, [tags], quality words and superscripts are set aside');
+    ok(sc('espn', 'ESPN News') === 4 && sc('esp', 'ESPN') === 4, 'match: starting with what was typed (the last word may be unfinished) scores below exact');
+    ok(sc('espn', 'College ESPN') === 3 && sc('news espn', 'ESPN Sports News') === 2 && sc('pn', 'ESPN') === 1, 'match: whole words in order, whole words in any order, and parts of words rank in that order');
+    ok(sc('espn', 'ESPN') > sc('espn', 'ESPN News') && sc('espn', 'ESPN News') > sc('espn', 'College ESPN') && sc('espn', 'College ESPN') > sc('news espn', 'ESPN Sports News'), 'match: the tiers are strictly ordered');
+    ok(sc('simpsons', 'The Simpsons', 'title') === 5 && sc('the simpsons', 'Simpsons', 'title') === 5, 'match: a leading “The” does not count for or against a title');
+    ok(sc('law and order', 'Law & Order', 'title') === 5 && sc('law & order', 'Law and Order', 'title') === 5, 'match: “&” and “and” are the same');
+    ok(sc('cafe', 'Café', 'title') === 5, 'match: accents are ignored');
+    ok(sc('nfl', 'NFL: Game', 'title') === 4 && sc('us', 'US: Open', 'title') === 4, 'match: a program title keeps its own “NFL:” prefix (only channel names lose a country prefix)');
+    ok(sc('', 'ESPN') === 0 && sc('espn', '') === 0, 'match: nothing to compare scores 0');
+    ok(words('The Simpsons', 'title').join(' ') === 'simpsons' && words('US: CNN HD', 'name').join(' ') === 'cnn', 'match: words() gives the plain words');
+  }
   const prov = await mock();
   const pport = prov.address().port;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dock-test-'));
@@ -566,6 +580,18 @@ async function main() {
     ok(r.j.total === 2, 'the words can be in any order, any case, and the last may be partial');
     r = await A('GET', '/api/p/alpha-tv/airing?q=' + encodeURIComponent('alpha now \u1D3A\u1D49\u02B7'));
     ok(r.j.total === 2, 'a superscript tag such as ᴺᵉʷ in the search is ignored');
+    r = await A('GET', '/api/p/alpha-tv/airing?q=now%20alpha');
+    ok(r.j.best === 2 && r.j.total === 2, 'the on-now search reports how close its best match is (all the words, any order)');
+    r = await A('GET', '/api/p/alpha-tv/airing?q=alpha%20now');
+    ok(r.j.best === 5, 'an exact title scores highest');
+    r = await A('GET', '/api/p/alpha-tv/channels?q=' + encodeURIComponent('alpha news') + '&scope=all');
+    ok(r.j.items.length === 1 && r.j.best === 5, 'a channel search sees past the country prefix: “US: Alpha News” is an exact match for “alpha news”');
+    r = await A('GET', '/api/p/alpha-tv/channels?q=lpha&scope=all');
+    ok(r.j.items.length === 1 && r.j.best === 1, 'letters from the middle of a word still find it, as the weakest kind of match');
+    r = await A('GET', '/api/p/alpha-tv/channels?q=alp&scope=all');
+    ok(r.j.items.length === 1 && r.j.best === 4, 'an unfinished first word counts as “starts with”');
+    r = await A('GET', '/api/p/alpha-tv/channels?q=zzzz&scope=all');
+    ok(r.j.items.length === 0 && r.j.best === 0, 'no match reports a score of 0');
     r = await A('GET', '/api/p/alpha-tv/airing?q=alpha&not=101');
     ok(r.j.total === 1 && r.j.items[0].s === '102', 'the channel that is giving trouble can be left out');
     r = await A('GET', '/api/p/alpha-tv/airing?q=nothing%20like%20this');
