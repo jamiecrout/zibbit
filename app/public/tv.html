@@ -398,7 +398,7 @@ function modalKey(m, k, e) {
 const btn = (label, act, cls) => { const b = el('div', 'mb ' + (cls || ''), label); b._act = act; return b; };
 
 /* ---- on-screen keyboard (a physical keyboard types into it too) ---- */
-function osk({ title, value, mask, okLabel, hint }) {
+function osk({ title, value, mask, okLabel, hint, focusOk }) {
   return new Promise((resolve) => {
     const m = modal('osk');
     let v = value || '', shift = false, show = !mask, done = false;
@@ -426,12 +426,12 @@ function osk({ title, value, mask, okLabel, hint }) {
     add(r6, 'Clear', () => { v = ''; draw(); }, 'w2');
     if (mask) { const sb = add(r6, show ? 'Hide' : 'Show', () => { show = !show; sb.textContent = show ? 'Hide' : 'Show'; draw(); }, 'w2'); }
     add(r6, 'Cancel', () => finish(null), 'w2');
-    add(r6, okLabel || 'OK', () => finish(v), 'w2 primary');
+    const okB = add(r6, okLabel || 'OK', () => finish(v), 'w2 primary');
     keys.append(r6);
     const refresh = () => { for (const b of letterBtns) if (/[a-z]/.test(b._ch)) b.textContent = shift ? b._ch.toUpperCase() : b._ch; shiftB.classList.toggle('primary', shift); };
     m.box.append(el('h2', '', title), ...(hint ? [el('p', '', hint)] : []), inp, keys);
     draw();
-    m.focus(keys.querySelector('.k'));
+    m.focus(focusOk ? okB : keys.querySelector('.k')); // a pre-filled search starts on its Search button
     m.onkey = (k, e) => {
       if (e && e.key && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { typed(e.key); return true; }
       if (e && e.key === 'Backspace') { v = v.slice(0, -1); draw(); return true; }
@@ -587,6 +587,7 @@ const prov = (id) => S.providers.find((p) => p.id === (id || S.pid));
 const video = $('#video');
 let zone = 'side'; // side | tool | prev | guide | set
 let fullscreen = false;
+let lastKeyAt = Date.now(); // when the person last pressed anything (the Android app delivers its keys through ZibbitTV, so those count too)
 
 /* ---------- details panel ---------- */
 function nowNext() {
@@ -661,6 +662,7 @@ function showOverlay(title, sub, spinner) {
 const hideOverlay = () => { $('#ov').hidden = true; $('#stage').classList.remove('poster'); };
 function setFullscreen(on) {
   fullscreen = on;
+  if (!on) lastKeyAt = Date.now(); // leaving full screen starts the idle count again, whatever sent the person out
   $('#stage').classList.toggle('full', on);
   if (on) pulseInfo(); else $('#fsinfo').classList.remove('show');
   if (typeof paintRec === 'function') { paintRec(); if (on && S.me && S.me.rec) recRefresh(); }
@@ -1427,7 +1429,7 @@ function airingNow(pid, sid) {
 }
 /* "Find this show": the title is pre-filled and can be edited; the answer is the channels that have it on right now, every provider with a guide. For when this channel is not behaving. */
 async function progSearch(title, cur) {
-  const q = await osk({ title: 'Find this show', value: title || '', okLabel: 'Search', hint: 'Looks for it on right now, in your groups and favorites, on every provider with a guide.' });
+  const q = await osk({ title: 'Find this show', value: title || '', okLabel: 'Search', hint: 'Looks for it on right now, in your groups and favorites, on every provider with a guide.', focusOk: true });
   if (!q || !q.trim()) return;
   const qq = q.trim(), enc = encodeURIComponent(qq);
   toast('Searching…', 12000);
@@ -1937,7 +1939,6 @@ function handle(k, e) {
   return false;
 }
 let okHold = null, okSwallow = false;
-let lastKeyAt = Date.now(); // when the person last pressed anything
 const byPerson = () => Date.now() - lastKeyAt < 2500;
 /* with "Full screen after 30 s idle" on: a live channel playing in the preview goes full screen once nothing has been pressed for 30 s */
 const AUTO_FS_MS = 30000;
@@ -1983,8 +1984,9 @@ document.addEventListener('keydown', (e) => { lastKeyAt = Date.now();
 /* The Android app calls these: Back (returns false when there is nothing left to back out of) and remote keys it has to translate. */
 window.__tv = { dlAsk, dlList, dl: () => DL, play, recentVisible, recent, adultRefresh, zone: () => zone, fs: () => fullscreen, S, G, setFs: setFullscreen, showProfiles, cellAt, progsOf, xAt, recList, stopVod, rec: () => REC }; // for the self-test
 window.ZibbitTV = {
-  back() { const top = MODALS[MODALS.length - 1]; if (top) { top.close(null); return true; } return !!handle('back', null); },
+  back() { lastKeyAt = Date.now(); const top = MODALS[MODALS.length - 1]; if (top) { top.close(null); return true; } return !!handle('back', null); },
   key(name) {
+    lastKeyAt = Date.now();
     if (name === 'play') { if (S.needTap || video.paused) { const p = video.play(); if (p && p.catch) p.catch(needTap); } return true; }
     if (name === 'pause') { if (S.playing && !video.paused) video.pause(); return true; }
     if (name === 'backhold') { // hold Back: the channel in the preview goes full screen
@@ -2017,6 +2019,7 @@ window.ZibbitTV = {
     if (c && (S.playing || S.starting) && navigator.sendBeacon) navigator.sendBeacon('/api/stop', new Blob([JSON.stringify({ p: c.p, s: c.s, cid: CID })], { type: 'application/json' }));
   }
 };
+document.addEventListener('pointerdown', () => { lastKeyAt = Date.now(); });
 document.addEventListener('click', (e) => { // a mouse (desktop testing) can poke the toolbar and preview
   const t = e.target.closest('#chSearch,#stage');
   if (!t || MODALS.length) return;
