@@ -1399,7 +1399,7 @@ async function askPinned(dk, url, meta, ac) {
 function sendPlaylist(res, text, finalUrl, meta, dk, url) {
   const out = rewritePlaylist(text, finalUrl, meta);
   res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
-  if (dk && meta.k !== 'ingest' && !/#EXT-X-ENDLIST/.test(text) && !/#EXT-X-STREAM-INF/.test(text)) segPins.noteAnswer(dk, url, finalUrl, hostOf(finalUrl), listTop(text), Date.now());
+  if (dk && !/#EXT-X-ENDLIST/.test(text) && !/#EXT-X-STREAM-INF/.test(text)) segPins.noteAnswer(dk, url, finalUrl, hostOf(finalUrl), listTop(text), Date.now());
   return res.end(out);
 }
 
@@ -1430,10 +1430,7 @@ async function pipeUpstream(req, res, url, meta) {
        several times a second does not get in, and only looks like hammering to the provider */
     const dk = meta.s && meta.k !== 'vod' ? meta.p + '|' + meta.s : null, dn = dk && refused.get(dk);
     if (dn && dn.until > t0) { done(); res.writeHead(dn.status, { 'Content-Type': 'text/plain', 'Retry-After': String(Math.ceil((dn.until - t0) / 1000)) }); return res.end('the provider refused this channel a moment ago'); }
-    /* not for the buffer's own reader (k: 'ingest'): on the live provider ffmpeg's feed failed within seconds on both channels it was tried on
-       ("Will reconnect at 1025 ... End of file", then no buffer) while the same lists worked for the player; the cause is not found, so that reader
-       asks the balancer exactly as before */
-    if (dk && meta.k !== 'ingest' && /\.m3u8(\?|$)/i.test(url)) {
+    if (dk && /\.m3u8(\?|$)/i.test(url)) {
       const pd = await askPinned(dk, url, meta, ac);
       if (pd) return sendPlaylist(res, pd.text, pd.finalUrl, meta, dk, url);
     }
@@ -2921,7 +2918,7 @@ async function route(req, res) {
           vcodec = plain ? 'h264' : 'convert';
           console.log(`[zibbit] ${p.name}: ${ch.n} video is ${pr.codec || 'unknown'} ${pr.pix || ''} ${pr.field || ''}: ${plain ? 'passed through' : 'converted'}`.replace(/\s+:/, ':'));
         }
-        job = await transcode.open(key, input, { p: p.id, s: m[2], videoCodec: vcodec, keepSec: rwSec > 0 ? REWIND_MAX * 60 : 0, audioCopy: useRewind && !fixAudio, reconnect: useRewind, onEnd: tabloToken ? () => tablo.endSession(p, tabloToken) : undefined });
+        job = await transcode.open(key, input, { p: p.id, s: m[2], videoCodec: vcodec, keepSec: rwSec > 0 ? REWIND_MAX * 60 : 0, audioCopy: useRewind && !fixAudio, reconnect: useRewind, capture: useRewind && !fixAudio && p.type !== 'tablo' && /\.m3u8(\?|$)/i.test(rwTarget), onEnd: tabloToken ? () => tablo.endSession(p, tabloToken) : undefined });
       }
       catch (e) {
         if (useRewind && !fixAudio) { // the buffer could not start: this channel plays directly, as it always did, and is not tried again for a while

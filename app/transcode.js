@@ -13,7 +13,8 @@ const BASE = process.env.TRANSCODE_DIR || process.env.REWIND_DIR || (() => { try
 const ROOT = path.join(BASE, 'zibbit-hls');
 const REWIND_IDLE_MS = 120000; // a channel with a rewind buffer waits longer: someone who paused for a minute still expects to resume where they were
 const IDLE_MS = 20000;      // nobody asked for the playlist or a segment for this long: stop
-const START_MS = 25000;     // give up waiting for the first segments after this long
+const START_MS = 25000;
+const CAPTURE_START_MS = 10000; // the in-process capture has to have two segments this soon, or the channel plays straight from the provider     // give up waiting for the first segments after this long
 const STALL_MS = Math.max(4, parseInt(process.env.STALL_SECONDS, 10) || 30) * 1000; // a running buffer that has made no new segment for this long is stuck (the provider stopped sending but kept the connection)
 let note = () => {};
 function setNote(fn) { note = fn; }
@@ -188,7 +189,7 @@ function open(key, input, opts) {
     jobs.set(key, job);
     const launch = () => {
       if (job.dead) return;
-      const proc = spawn(FFMPEG, buildArgs(input, dir, { ...opts, append, startN }), { stdio: ['ignore', 'ignore', 'pipe'] });
+      const proc = opts && opts.capture ? require('./hlscap.js')(input, dir, { keepSec: job.keepSec, append, startN }) : spawn(FFMPEG, buildArgs(input, dir, { ...opts, append, startN }), { stdio: ['ignore', 'ignore', 'pipe'] });
       job.proc = proc;
       proc.stderr.on('data', (d) => { if (!job.first) job.first = String(d).slice(0, 400); job.err = (job.err + d).slice(-2000); countWarn(job, String(d)); });
       proc.on('error', (e) => { job.err = e.code === 'ENOENT' ? 'ffmpeg is not installed on this server' : String(e.message); stop(job); });
@@ -204,7 +205,7 @@ function open(key, input, opts) {
       const tick = () => {
         if (job.dead) return reject(Object.assign(new Error(explain(job.err)), { detail: whole(job) }));
         if (job.appended ? newestN(dir) >= job.baseN + NEED_SEGMENTS : segmentCount(dir) >= NEED_SEGMENTS) { job.started = true; return resolve(job); }
-        if (Date.now() - t0 > START_MS) { stop(job, job.appended); return reject(Object.assign(new Error(explain(job.err) || 'the stream did not start sending video in time'), { detail: whole(job) })); }
+        if (Date.now() - t0 > (opts && opts.capture ? CAPTURE_START_MS : START_MS)) { stop(job, job.appended); return reject(Object.assign(new Error(explain(job.err) || 'the stream did not start sending video in time'), { detail: whole(job) })); }
         setTimeout(tick, 250);
       };
       tick();

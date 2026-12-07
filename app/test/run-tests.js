@@ -1242,6 +1242,14 @@ async function pinBalCheck() {
   ok(rows.length === 7, 'all seven balancer checks ran');
 }
 
+async function capCheck() {
+  console.log('\nin-process rewind buffer for HLS channels');
+  const out = await new Promise((res) => { let o = ''; const c = spawn(process.execPath, [path.join(__dirname, 'capture.js')], { stdio: ['ignore', 'pipe', 'inherit'] }); c.stdout.on('data', (d) => { o += d; }); c.on('close', () => res(o)); });
+  const rows = out.split('\n').filter((l) => /^  (ok|FAIL) /.test(l));
+  rows.forEach((l) => ok(l.startsWith('  ok'), l.slice(7)));
+  ok(rows.length === 11, 'all eleven buffer checks ran');
+}
+
 async function scanCheck() {
   console.log('\nresolution scan');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zscan-'));
@@ -1302,4 +1310,4 @@ async function playerCheck() {
   }
 }
 
-main().then(upgradeCheck).then(pinCheck).then(bridgeCheck).then(carryCheck).then(recGapCheck).then(pinBalCheck).then(scanCheck).then(playerCheck).then(keyCheck).then(strayCheck).then(() => { console.log(`\n${pass} passed, ${failN} failed`); if (failN) process.exit(1); }).catch((e) => { console.error(e); process.exit(1); });
+main().then(upgradeCheck).then(pinCheck).then(bridgeCheck).then(carryCheck).then(recGapCheck).then(pinBalCheck).then(capCheck).then(scanCheck).then(playerCheck).then(keyCheck).then(strayCheck).then(() => { console.log(`\n${pass} passed, ${failN} failed`); if (failN) process.exit(1); }).catch((e) => { console.error(e); process.exit(1); });
