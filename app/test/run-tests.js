@@ -42,6 +42,8 @@ function mock() {
       res.writeHead(200, { 'Content-Type': 'application/xml' });
       return res.end(`<?xml version="1.0"?><tv><channel id="alpha.us"><display-name>Alpha News</display-name></channel><channel id="zeta.us"><display-name>Zeta</display-name></channel>` +
         `<programme start="${t(n - 1800e3)}" stop="${t(n + 1800e3)}" channel="alpha.us"><title>Alpha Now</title></programme>` +
+        `<programme start="${t(n + 1800e3)}" stop="${t(n + 3600e3)}" channel="alpha.us"><title>US: Alpha News ᴿᴬᵂ</title></programme>` +
+        `<programme start="${t(n + 3600e3)}" stop="${t(n + 5400e3)}" channel="alpha.us"><title>Alpha: Later</title></programme>` +
         `<programme start="${t(n - 1800e3)}" stop="${t(n + 1800e3)}" channel="zeta.us"><title>Zeta Now</title></programme></tv>`);
     }
     if (u.pathname === '/list.m3u') {
@@ -568,7 +570,7 @@ async function main() {
     r = await A('POST', '/api/p/alpha-tv/epg-link', { s: '102', from: '101' });
     ok(r.status === 200 && r.j.guide === 'alpha.us' && r.j.how === 'link' && r.j.now === 'Alpha Now', 'copying another channel’s guide takes effect at once');
     r = await A('GET', '/api/p/alpha-tv/epg-grid?ids=102');
-    ok(r.j['102'].length === 1 && r.j['102'][0][2] === 'Alpha Now', 'the guide grid then shows the copied listings');
+    ok(r.j['102'].length === 3 && r.j['102'][0][2] === 'Alpha Now', 'the guide grid then shows the copied listings');
     ok(JSON.parse(fs.readFileSync(path.join(dir, 'epgmap.json'), 'utf8'))['alpha-tv']['102'] === 'alpha.us', 'the link is saved in epgmap.json');
     r = await A('POST', '/api/p/alpha-tv/epg-link', { s: '101', from: '102' });
     ok(r.status === 200 && r.j.guide === 'alpha.us', 'copying from a channel that has its own guide works both ways');
@@ -658,7 +660,15 @@ async function main() {
       r = await A('GET', '/api/admin/providers');
       const al = r.j.providers.find((x) => x.id === 'alpha-tv');
       ok(al && al.username === 'u1' && al.hasPassword && al.live && !JSON.stringify(r.j).includes('enc:v1:') && !JSON.stringify(r.j).includes('"p1"'), 'the admin screen still shows the username, never the password, and nothing encrypted');
-      r = await A('PUT', '/api/admin/providers/alpha-tv', { name: 'Alpha TV', type: 'xtream', url: '', username: '', password: '', epg: ['http://127.0.0.1:1/guide.xml?user=zz&pass=secret99'] });
+      { /* a program title that is only the channel's own name shows the name as the channel list does (101 is “US: Alpha News”; the guide gives it “US: Alpha News ᴿᴬᵂ” for one slot) */
+      await A('PUT', '/api/admin/settings', { trimFromNames: ['US:', 'RAW'], stripSuperscripts: true });
+      r = await A('GET', '/api/p/alpha-tv/epg-grid?ids=101');
+      const ti = (r.j['101'] || []).map((x) => x[2]);
+      ok(ti.includes('Alpha News') && !ti.some((x) => /RAW|^US:/.test(x)), 'guide: a title that is the channel’s raw name (“US: Alpha News ᴿᴬᵂ”) shows the trimmed name');
+      ok(ti.includes('Alpha Now') && ti.includes('Alpha: Later'), 'guide: other titles are left alone, colons and all');
+      await A('PUT', '/api/admin/settings', { trimFromNames: [], stripSuperscripts: false });
+    }
+    r = await A('PUT', '/api/admin/providers/alpha-tv', { name: 'Alpha TV', type: 'xtream', url: '', username: '', password: '', epg: ['http://127.0.0.1:1/guide.xml?user=zz&pass=secret99'] });
       ok(r.status === 200 && r.j.providers.find((x) => x.id === 'alpha-tv').epg[0].includes('secret99'), 'a guide address with a login saves and reads back');
       const st = fs.readFileSync(path.join(dir, 'settings.json'), 'utf8');
       ok(!st.includes('secret99') && st.includes('enc:v1:'), 'guide addresses are stored encrypted');

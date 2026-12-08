@@ -719,7 +719,24 @@ async function getEpg(p, sid, wide) {
     if (l) return l;
     if (!EPG_PROVIDER_FALLBACK && (EPG_CFG.get(String(p.id).toLowerCase()) || EPG_CFG.get(String(p.name || '').toLowerCase()))) return [];
   }
-  return p.type !== 'xtream' ? [] : providerEpg(p, sid);
+  if (p.type !== 'xtream') return [];
+  const cat = catalogs.get(p.id);
+  return echoTitles(cat && cat.byId.get(sid), await providerEpg(p, sid));
+}
+/* Some providers put the channel's own name in as the program (a 24/7 channel's whole day is "UK: 24/7 DIE HARD 4K"). Where a title is only that name, show the name as the channel list does (trimmed
+   by the same "trimFromNames" rules): the title is the channel's raw name, or trimming the title gives the channel's trimmed name. Any other title, including one that is the same name apart from punctuation, is left alone. */
+const compactText = (s) => String(s || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+function echoTitles(ch, list) {
+  if (!ch || !Array.isArray(list) || !list.length) return list;
+  const raw = compactText(ch.n), shown = dispName(ch.n), shownC = compactText(shown);
+  if (!shownC) return list;
+  return list.map((e) => {
+    const t = e && e.title;
+    if (!t) return e;
+    const tc = compactText(t);
+    if (!tc || tc === shownC) return e;
+    return tc === raw || compactText(dispName(String(t))) === shownC ? { ...e, title: shown } : e;
+  });
 }
 
 /* ---------- external guide (XMLTV) ----------
@@ -945,7 +962,7 @@ function externalList(p, sid, wide) {
     const l = m.get(x);
     if (l && l.some((e) => e.start <= now && now < e.end)) {
       const f = l.filter((e) => e.end > now - (wide ? 3600 : 1800));
-      return (wide ? f : f.slice(0, 8)).map((e) => ({ title: e.title, desc: e.desc, start: e.start, end: e.end }));
+      return echoTitles(ch, (wide ? f : f.slice(0, 8)).map((e) => ({ title: e.title, desc: e.desc, start: e.start, end: e.end })));
     }
   }
   return null; // nothing on right now in any source: let the provider's guide answer
