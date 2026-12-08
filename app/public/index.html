@@ -517,7 +517,7 @@ const S = {
   timers: { pause: null, hidden: null, waiting: null, search: null },
   me: {}
 };
-const prov = () => S.providers.find((p) => p.id === S.pid);
+const prov = (id) => S.providers.find((p) => p.id === (id || S.pid));
 /* One id per device, so the server can tell this phone from that tablet when counting streams. */
 const CID = (() => {
   let c = store.get('dock.cid');
@@ -745,28 +745,28 @@ function askBusy(it, b) {
   $('#busyCancel').onclick = () => closeDialog(dlg);
   openDialog(dlg);
 }
-function startPlay(it) {
+function startPlay(it, pid = S.pid) { // pid: the channel's own provider, so a restart does not follow whichever list is showing
   clearTimers();
   const prev = S.current;
   teardownPlayer();
-  if (prev && (prev.s !== it.s || prev.p !== S.pid)) stopServer(prev);
-  S.current = { s: it.s, n: it.n, i: it.i, p: S.pid };
+  if (prev && (prev.s !== it.s || prev.p !== pid)) stopServer(prev);
+  S.current = { s: it.s, n: it.n, i: it.i, p: pid };
   S.epg = []; S.triedTs = false; S.netRetries = 0; S.mediaRetries = 0; S.starting = true;
   showOverlay('Connecting', it.n, true);
   video.controls = true;
   renderNow(); markLive(); setTimeout(loadCurrentEpg, 2000); /* stream first, guide after */
-  store.set(`dock.cat.last.${S.pid}`, it.s);
-  send('/api/last', { p: S.pid, s: it.s }).catch(() => {});
-  const base = `/live/${S.pid}/${it.s}`, q = `?cid=${encodeURIComponent(CID)}`;
+  store.set(`dock.cat.last.${pid}`, it.s);
+  send('/api/last', { p: pid, s: it.s }).catch(() => {});
+  const base = `/live/${pid}/${it.s}`, q = `?cid=${encodeURIComponent(CID)}`;
   S.rw = !!(S.me && S.me.rewind > 0); // the server keeps a buffer for this channel, so it can be wound back with the player's own bar
   $('#btnLive').hidden = true;
-  if (prov().format === 'ts' && !S.rw) Zp.startTs(`${base}.ts${q}`); else Zp.startHls(`${base}.m3u8${q}`, `${base}.ts${q}`);
+  if (prov(pid).format === 'ts' && !S.rw) Zp.startTs(`${base}.ts${q}`); else Zp.startHls(`${base}.m3u8${q}`, `${base}.ts${q}`);
 }
 
 /* the live-stream player is shared with the TV page: see player.js */
 const Zp = ZPlayer({
   video, S, noteFail, fail, teardownPlayer, showOverlay, startedOk,
-  restart: () => { const c = S.current; if (c) startPlay({ s: c.s, n: c.n, i: c.i }); },
+  restart: () => { const c = S.current; if (c) startPlay({ s: c.s, n: c.n, i: c.i }, c.p); },
   cantHls: ['This browser can’t play live streams', 'Open this page in Chrome.'], cantTs: ['This browser can’t play TS streams', 'Open this page in Chrome.'],
 });
 

@@ -611,8 +611,9 @@ function nowNext() {
   return i >= 0 ? S.epg[i] : null;
 }
 let rateLast = null, rateNow = 0;
+let browsing = false; // the guide's highlighted programme is on show in the info area (see browseInfo)
 function renderNow() {
-  if (S.mode === 'vod') return;
+  if (S.mode === 'vod' || browsing) return;
   const c = S.current;
   const logo = $('#nowLogo'); logo.replaceChildren();
   if (!c) {
@@ -679,7 +680,7 @@ function setFullscreen(on) {
   fullscreen = on;
   if (!on) lastKeyAt = Date.now(); // leaving full screen starts the idle count again, whatever sent the person out
   $('#stage').classList.toggle('full', on);
-  if (on) pulseInfo(); else $('#fsinfo').classList.remove('show');
+  if (on) { browseOff(); pulseInfo(); } else $('#fsinfo').classList.remove('show');
   if (typeof paintRec === 'function') { paintRec(); if (on && S.me && S.me.rec) recRefresh(); }
   sizeCaptions();
 }
@@ -796,25 +797,25 @@ function askBusy(it, b) {
   m.box.append(row);
   m.focus(go);
 }
-function startPlay(it) {
+function startPlay(it, pid = S.pid) { // pid: the provider the channel belongs to; a restart must not follow whichever list the guide is showing
   clearTimers(); S.wound = false;
   const prev = S.current;
   teardownPlayer();
-  if (prev && (prev.s !== it.s || prev.p !== S.pid)) stopServer(prev);
-  S.current = { s: it.s, n: it.n, i: it.i, p: S.pid };
+  if (prev && (prev.s !== it.s || prev.p !== pid)) stopServer(prev);
+  S.current = { s: it.s, n: it.n, i: it.i, p: pid };
   S.epg = []; S.triedTs = false; S.netRetries = 0; S.mediaRetries = 0; S.starting = true;
   showOverlay('Connecting', it.n, true);
   renderNow(); renderGuide(); setTimeout(loadCurrentEpg, 2000); /* stream first, guide after, so the provider isn't asked for both at once */
-  send('/api/last', { p: S.pid, s: it.s }).catch(() => {});
+  send('/api/last', { p: pid, s: it.s }).catch(() => {});
   { // remember which guide list this channel was reached from, so jumping back to it lands in that list
-    let l = S.nextSel || (S.sel && S.sel.p === S.pid ? S.sel : null); S.nextSel = null;
+    let l = S.nextSel || (S.sel && S.sel.p === pid ? S.sel : null); S.nextSel = null;
     if (l && (l.k === 'search' || l.k === 'recent')) l = null;
-    recent.add(S.pid, it, l ? (l.k === 'fav' ? { p: l.p, k: 'fav' } : l.k === 'all' ? { p: l.p, k: 'all' } : { p: l.p, id: l.id, k: l.k }) : null);
+    recent.add(pid, it, l ? (l.k === 'fav' ? { p: l.p, k: 'fav' } : l.k === 'all' ? { p: l.p, k: 'all' } : { p: l.p, id: l.id, k: l.k }) : null);
   }
-  const base = `/live/${S.pid}/${it.s}`, q = `?cid=${encodeURIComponent(CID)}`;
+  const base = `/live/${pid}/${it.s}`, q = `?cid=${encodeURIComponent(CID)}`;
   S.rw = !!(S.me && S.me.rewind > 0); // the server keeps a buffer for this channel, so the picture can be wound back
   if (!window.ZPlayer) return fail('Could not load the player', 'Reload the page.');
-  if (prov().format === 'ts' && !S.rw) zp().startTs(`${base}.ts${q}`); else zp().startHls(`${base}.m3u8${q}`, `${base}.ts${q}`);
+  if (prov(pid).format === 'ts' && !S.rw) zp().startTs(`${base}.ts${q}`); else zp().startHls(`${base}.m3u8${q}`, `${base}.ts${q}`);
 }
 function needTap(why) {
   S.needTap = true;
@@ -836,14 +837,14 @@ function startedOk(isCur, again) {
 let Zp = null;
 const zp = () => Zp || (Zp = ZPlayer({
   video, S, noteFail, fail, teardownPlayer, showOverlay, startedOk,
-  restart: () => { const c = S.current; if (c) startPlay({ s: c.s, n: c.n, i: c.i }); },
+  restart: () => { const c = S.current; if (c) startPlay({ s: c.s, n: c.n, i: c.i }, c.p); },
   busy: () => SC.active, // scanning with the seek bar is not a frozen picture
   hlsExtra: { enableCEA708Captions: true, subtitleDisplay: false },
   cantHls: ['This player can’t play live streams'], cantTs: ['This player can’t play TS streams'],
 }));
 // what this player really shows: tell the server once the picture has been steady for a few seconds, so its sizes stay right
 let resSent = '';
-video.addEventListener('playing', () => { const c = S.current, k = c && S.pid + ':' + c.s; if (!c || S.vod || k === resSent) return; setTimeout(() => { if (S.current === c && !S.vod && video.videoHeight > 0 && !video.paused && resSent !== k) { resSent = k; send('/api/res', { p: S.pid, s: c.s, w: video.videoWidth, h: video.videoHeight }, 'POST').catch(() => {}); } }, 6000); });
+video.addEventListener('playing', () => { const c = S.current, k = c && c.p + ':' + c.s; if (!c || S.vod || k === resSent) return; setTimeout(() => { if (S.current === c && !S.vod && video.videoHeight > 0 && !video.paused && resSent !== k) { resSent = k; send('/api/res', { p: c.p, s: c.s, w: video.videoWidth, h: video.videoHeight }, 'POST').catch(() => {}); } }, 6000); });
 video.addEventListener('playing', () => {
   S.playing = true; S.starting = false; S.needTap = false;
   clearTimeout(S.timers.waiting); clearTimeout(S.timers.pause);
@@ -1330,15 +1331,49 @@ async function flushEpg() {
     }, 12000);
   }
 }
+/* browsing the guide: the info area on the left describes the highlighted programme (its channel, title, time and description) instead of what is playing,
+   and goes back to the playing channel when the cursor leaves the guide. The description is asked for once the cursor has rested a moment, and kept for a while. */
+let browseTimer = 0;
+const descCache = new Map();
+function setNowLogo(i, n) { const logo = $('#nowLogo'); logo.replaceChildren(); if (i) { const img = new Image(); img.alt = ''; img.src = i; img.onerror = () => { img.remove(); logo.textContent = initials(n); }; logo.append(img); } else logo.textContent = initials(n); }
+function browseOff() { clearTimeout(browseTimer); if (!browsing) return; browsing = false; renderNow(); }
+function browseInfo(it, p) {
+  const pid = S.sel.p, key = `${pid}:${it.s}`;
+  if (!browsing) { browsing = true; }
+  const now = Date.now() / 1000;
+  setNowLogo(it.i, it.n);
+  $('#nowName').textContent = it.n;
+  $('#nowProg').textContent = p ? (p[2] || 'Untitled') : 'No guide data for this channel';
+  $('#nowTime').textContent = p ? `${fmtTime(p[0])} to ${fmtTime(p[1])}` : '';
+  const bar = $('#bar'); bar.hidden = !(p && p[0] <= now && now < p[1]);
+  if (!bar.hidden) $('i', bar).style.width = Math.min(100, Math.max(0, ((now - p[0]) / (p[1] - p[0])) * 100)) + '%';
+  const find = (list) => { const e = list && list.find((x) => x.start === p[0]); return e && e.desc ? e.desc : ''; };
+  const hit = descCache.get(key);
+  $('#nowDesc').textContent = p && hit && Date.now() - hit.at < 600000 ? find(hit.list) : '';
+  clearTimeout(browseTimer);
+  if (p && !(hit && Date.now() - hit.at < 600000)) {
+    browseTimer = setTimeout(async () => {
+      try {
+        const j = await api(`/api/p/${pid}/epg?s=${it.s}`);
+        descCache.set(key, { at: Date.now(), list: j.list || [] });
+        if (descCache.size > 200) descCache.delete(descCache.keys().next().value);
+        const cur = S.items[G.i];
+        if (browsing && zone === 'guide' && cur && cur.s === it.s && S.sel && S.sel.p === pid) { const cp = cellAt(progsOf(cur), G.gt); if (cp && cp[0] === p[0]) $('#nowDesc').textContent = find(j.list); }
+      } catch { /* the description is optional */ }
+    }, 300);
+  }
+}
 function paintHighlight() {
   const hl = $('#hl'), base = hl.dataset.base || '';
+  if (S.mode === 'vod' || lsOn()) browseOff();
   if (S.mode === 'vod') { const v = V.items[V.i]; hl.textContent = zone === 'guide' && v ? v.n + (v.y ? `  (${v.y})` : '') + (V.sel && V.sel.k === 'search' && v.pid ? `   ${v.k === 'show' ? 'Show' : 'Movie'} · ${(prov(v.pid) || {}).name || ''}` : '') : base; return; }
   if (lsOn()) { const t = LS.flat[LS.i]; hl.textContent = zone === 'guide' && t ? `${t.c.n}   ${t.pn}` + (t.c.pg ? `   ·   ${t.c.pg}` : '') : base; return; }
   const it = S.items[G.i];
   if (zone === 'guide' && it && S.sel) {
     const p = cellAt(progsOf(it), G.gt);
     hl.replaceChildren(el('b', '', it.n), document.createTextNode(p ? `   ${p[2] || 'Untitled'}   ${fmtTime(p[0])} to ${fmtTime(p[1])}` : '   No guide data'));
-  } else hl.textContent = base;
+    if (fullscreen) browseOff(); else browseInfo(it, p);
+  } else { hl.textContent = base; browseOff(); }
 }
 function showX(p) { // bring the highlighted programme into view after a sideways move
   const l = xAt(Math.max(p[0], G.start)), r = xAt(Math.min(p[1], G.end));

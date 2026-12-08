@@ -12,12 +12,35 @@
     const ranges = (tr) => { let o = ''; try { for (let i = 0; i < tr.length; i++) o += `${Math.round(tr.start(i))}-${Math.round(tr.end(i))} `; } catch { /* none */ } return o.trim() || 'none'; };
 
     /* ---- starting a stream ---- */
+    /* where a stream that is started again should pick up: the playlist is read first, the segment that was playing is found in it by its number, and the player is told to start there
+       (hls.js' own start is a few segments behind live, which replays what was just watched). null when that segment is not in the playlist any more. */
+    function resumeStart(txt, rs) {
+      let seq = 0, t = 0, d = 0;
+      for (const l of String(txt || '').split('\n')) {
+        if (l.startsWith('#EXT-X-MEDIA-SEQUENCE:')) seq = parseInt(l.slice(22), 10) || 0;
+        else if (l.startsWith('#EXTINF:')) d = parseFloat(l.slice(8)) || 0;
+        else if (l && l[0] !== '#') { if (seq === rs.sn) return t + Math.max(0, Math.min(rs.off, d)); t += d; seq++; }
+      }
+      return null;
+    }
     function startHls(url, tsUrl) {
+      const rs = S.resume; S.resume = null;
+      if (!rs || !S.rw) return beginHls(url, tsUrl, null);
+      const cur = S.current, tok = S.hlsTok = (S.hlsTok || 0) + 1;
+      fetch(url, { cache: 'no-store' }).then((r) => (r.ok ? r.text() : '')).catch(() => '').then((txt) => {
+        if (S.hlsTok !== tok || S.current !== cur || S.hls) return; // stopped, or another channel started, while the playlist was being read
+        const at = resumeStart(txt, rs);
+        A.noteFail(at == null ? `restart: segment ${rs.sn} is not in the playlist, starting at the usual place` : `restart: resuming at segment ${rs.sn}, ${Math.round(rs.off)} s in, not at the live edge`);
+        beginHls(url, tsUrl, at);
+      });
+    }
+    function beginHls(url, tsUrl, startAt) {
       S.liveJumps = 0; S.lvl = null; S.frag = null;
       if (window.Hls && Hls.isSupported()) {
-        const hls = new Hls(Object.assign({ maxBufferLength: 15, maxMaxBufferLength: 30, backBufferLength: 10, liveSyncDurationCount: 3, manifestLoadingMaxRetry: 1, levelLoadingMaxRetry: 3, fragLoadingMaxRetry: 4, enableWorker: true }, A.hlsExtra || {}));
+        const hls = new Hls(Object.assign({ maxBufferLength: 15, maxMaxBufferLength: 30, backBufferLength: 10, liveSyncDurationCount: 3, manifestLoadingMaxRetry: 1, levelLoadingMaxRetry: 3, fragLoadingMaxRetry: 4, enableWorker: true }, A.hlsExtra || {}, startAt != null ? { startPosition: startAt } : {}));
         S.hls = hls;
         hls.on(Hls.Events.LEVEL_UPDATED, (_, d) => { try { const x = d.details; S.lvl = { at: Date.now(), sn: x.startSN + '-' + x.endSN, n: x.fragments.length }; } catch { /* diagnostics only */ } });
+        hls.on(Hls.Events.FRAG_CHANGED, (_, d) => { try { S.playFrag = { sn: d.frag.sn, start: d.frag.start }; } catch { /* restart only */ } });
         hls.on(Hls.Events.FRAG_LOADED, (_, d) => { try { S.frag = { at: Date.now(), sn: d.frag.sn }; } catch { /* diagnostics only */ } });
         hls.on(Hls.Events.MANIFEST_PARSED, () => { const p = video.play(); if (p && p.catch) p.catch(A.startedOk(() => S.hls === hls)); });
         hls.on(Hls.Events.ERROR, (_, d) => {
@@ -85,21 +108,29 @@
        started again from scratch, as if the channel had been left and come back to: it lands at the live edge. If that picture is also stuck 10 s on,
        it gives up and says so. Short stalls (under 10 s) are left to the spinner. Rewinding and pausing are the viewer's own doing and never trigger this:
        a paused picture is not checked, and a rewound one is moving. ---- */
-    let fz = { t: -1, at: 0, tries: 0, cur: '' };
+    let fz = { t: -1, at: 0, since: 0, tries: 0, cur: '', waited: false };
     setInterval(() => {
       const cur = S.current ? S.current.p + '/' + S.current.s : '';
-      if (cur !== fz.cur) fz = { t: -1, at: 0, tries: 0, cur };
+      if (cur !== fz.cur) fz = { t: -1, at: 0, since: 0, tries: 0, cur, waited: false };
       // a seek that never finishes counts as frozen too (the position stops where the seek aimed, with the spinner showing), so seeking does not stand the check down
-      if (!cur || !S.hls || S.vod || !S.playing || video.paused || (A.busy && A.busy()) || S.tearing) { fz.at = 0; fz.t = -1; return; }
+      if (!cur || !S.hls || S.vod || !S.playing || video.paused || (A.busy && A.busy()) || S.tearing) { fz.at = 0; fz.since = 0; fz.t = -1; return; }
       const t = video.currentTime, now = Date.now();
-      if (Math.abs(t - fz.t) > 0.05) { if (Math.abs(t - fz.t) > 3 || !fz.at) fz.tries = 0; fz.t = t; fz.at = now; return; }
+      if (Math.abs(t - fz.t) > 0.05) { if (Math.abs(t - fz.t) > 3 || !fz.at) fz.tries = 0; fz.t = t; fz.at = now; fz.since = now; fz.waited = false; return; }
       if (!fz.at) fz.at = now;
+      if (!fz.since) fz.since = now;
       if (now - fz.at < 10000) return;
       fz.at = now;
       const r = live();
-      A.noteFail(`picture frozen (try ${fz.tries + 1}): at ${Math.round(t)}s, seekable ${Math.round(r.lo)}-${Math.round(r.hi)}s, loaded ${ranges(video.buffered)}, ready ${video.readyState}, ${video.videoWidth}x${video.videoHeight}, ${state()}`);
-      if (fz.tries === 0) { fz.tries = 1; A.restart(); }
-      else { fz.tries = 2; A.fail('This channel isn’t responding'); }
+      /* frozen right at the live edge means nothing newer exists: the provider stopped sending, and starting over cannot bring it back. It would only put the picture
+         back a few segments, so the same video is shown twice. Wait for the provider (up to 45 s); the picture carries on by itself when it returns. */
+      if (S.rw && r.hi - t < 4 && now - fz.since < 45000) {
+        if (!fz.waited) { fz.waited = true; A.noteFail(`picture frozen at the live edge (${Math.round(r.hi - t)} s from it): the provider has stopped sending, waiting for it instead of restarting`); }
+        return;
+      }      A.noteFail(`picture frozen (try ${fz.tries + 1}): at ${Math.round(t)}s, seekable ${Math.round(r.lo)}-${Math.round(r.hi)}s, loaded ${ranges(video.buffered)}, ready ${video.readyState}, ${video.videoWidth}x${video.videoHeight}, ${state()}`);
+      /* a first restart picks up where the picture stopped, so nothing is shown twice; if that is stuck too, the next one goes to the live edge */
+      if (fz.tries === 0) { fz.tries = 1; if (S.rw && S.playFrag) S.resume = { sn: S.playFrag.sn, off: Math.max(0, t - S.playFrag.start) }; A.restart(); }
+      else if (fz.tries === 1) { fz.tries = 2; S.resume = null; A.restart(); }
+      else { fz.tries = 3; A.fail('This channel isn’t responding'); }
     }, 2000);
 
     /* ---- diagnostic only: how far behind the live edge is the picture, and is it growing? Each short stall that resumes where it stopped adds its length

@@ -1337,26 +1337,37 @@ async function playerCheck() {
   console.log('\nplayer watchdog');
   const vm = require('vm');
   const src = fs.readFileSync(process.env.PLAYER_SRC || path.join(__dirname, '..', 'public', 'player.js'), 'utf8');
-  function frozen(t, ranges, lo, hi) {
+  function frozen(t, ranges, lo, hi, opt = {}) {
     const ticks = []; let clock = 1e6; const tick = () => ticks.forEach((f) => f()); const seeks = [], loads = []; let restarts = 0, fails = 0;
     const video = { paused: false, seeking: false, readyState: 2, videoWidth: 1, videoHeight: 1, playbackRate: 1, _t: t,
       get currentTime() { return this._t; }, set currentTime(v) { seeks.push(v); this._t = v; },
       get buffered() { return { length: ranges.length, start: (i) => ranges[i][0], end: (i) => ranges[i][1] }; },
       get seekable() { return { length: 1, start: () => lo, end: () => hi }; }, addEventListener() {} };
-    const S = { hls: { startLoad: (p) => loads.push(p) }, current: { p: 'p', s: '1' }, playing: true, vod: false };
+    const S = { hls: { startLoad: (p) => loads.push(p) }, current: { p: 'p', s: '1' }, playing: true, vod: false, rw: !!opt.rw, playFrag: opt.frag };
+    const resumes = [];
     const sb = { window: {}, setInterval: (f) => { ticks.push(f); return 1; }, Date: { now: () => clock }, Math, console };
     vm.runInNewContext(src, sb);
-    sb.window.ZPlayer({ video, S, noteFail() {}, busy: () => false, restart: () => restarts++, fail: () => fails++ });
+    sb.window.ZPlayer({ video, S, noteFail() {}, busy: () => false, restart: () => { restarts++; resumes.push(S.resume ? { ...S.resume } : null); S.resume = null; }, fail: () => fails++ });
     const acts = [];
     for (let i = 0; i < 40; i++) { clock += 2000; const before = [seeks.length, loads.length, restarts, fails]; tick(); const after = [seeks.length, loads.length, restarts, fails]; if (after.some((x, k) => x !== before[k])) acts.push({ at: i * 2 + 2, seek: after[0] > before[0] ? seeks[seeks.length - 1] : undefined, load: after[1] > before[1] ? loads[loads.length - 1] : undefined, restart: after[2] > before[2], fail: after[3] > before[3] }); }
-    return acts;
+    acts.resumes = resumes; return acts;
   }
-  // every freeze is handled the same way, whatever is loaded: leave it 10 s, start the channel again (it lands at live), and give up 10 s after that
+  // every freeze is handled the same way, whatever is loaded: leave it 10 s, start the channel again, start it again at live if that did not help, and give up 10 s after that
   for (const [name, t0, rng, hi] of [['inside loaded picture (seen in the log at 983 s)', 983, [[972, 999]], 1009], ['with a big gap ahead (1724 s, next picture at 2464 s)', 1724, [[1709, 1724], [2464, 2479]], 2479], ['at the live edge', 2000, [[1990, 2000]], 2002], ['with nothing loaded ahead', 1500, [[1490, 1500]], 2000]]) {
     const a = frozen(t0, rng, 0, hi);
     ok(a[0].restart && a[0].at >= 10 && a[0].at <= 14, 'frozen ' + name + ': the channel is started again after 10 s');
-    ok(a.length >= 2 && a.every((x) => x.seek === undefined && x.load === undefined), 'frozen ' + name + ': nothing is skipped or reloaded in place');
-    ok(a[1].fail && a[1].at >= 20 && a[1].at <= 26, 'frozen ' + name + ': still stuck 10 s after that, it says the channel is not responding');
+    ok(a.length >= 3 && a.every((x) => x.seek === undefined && x.load === undefined), 'frozen ' + name + ': nothing is skipped or reloaded in place');
+    ok(a[1].restart && a[1].at >= 20 && a[1].at <= 26, 'frozen ' + name + ': still stuck 10 s after that, it is started again once more');
+    ok(a[2].fail && a[2].at >= 30 && a[2].at <= 38, 'frozen ' + name + ': and if that is stuck too, it says the channel is not responding');
+  }
+  { // with the server's rewind buffer: a restart picks up where the picture stopped (not a few segments back), and a freeze at the live edge is not restarted at all
+    const a = frozen(983, [[972, 999]], 0, 1009, { rw: true, frag: { sn: 42, start: 980 } });
+    ok(a[0].restart && a[0].at >= 10 && a[0].at <= 14, 'rewind buffer, frozen with video ahead: restarted after 10 s');
+    ok(a.resumes[0] && a.resumes[0].sn === 42 && Math.round(a.resumes[0].off) === 3, 'rewind buffer: the restart resumes in the segment that was playing, 3 s in');
+    ok(a.resumes[1] === null, 'rewind buffer: if that is stuck too, the next restart goes to the usual place');
+    const e = frozen(2000, [[1990, 2000]], 0, 2002, { rw: true, frag: { sn: 90, start: 1995 } });
+    ok(e[0].restart && e[0].at >= 44 && e[0].at <= 52, 'rewind buffer, frozen at the live edge (the provider stopped sending): it waits about 45 s instead of restarting at 10 s');
+    ok(e.resumes[0] && e.resumes[0].sn === 90, 'rewind buffer: after the wait, the restart still resumes where it was');
   }
 }
 
