@@ -225,6 +225,10 @@ button{font:inherit;color:inherit}
 .krow{display:flex;gap:.45rem;justify-content:center}
 .k{flex:1 1 0;min-width:2.8rem;padding:0 .3rem}
 .k.w2{flex:2 1 0}.k.w3{flex:3 1 0}.k.w5{flex:5 1 0}
+#oskRecent[hidden]{display:none}
+#oskRecent{display:flex;flex-direction:column;gap:.3rem;width:38rem;margin:.1rem 0 .5rem}
+#oskRecent .rc{padding:.35rem .8rem;border-radius:.4rem;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#oskRecent .rcx{text-align:center;opacity:.7}
 #oskKeys{display:flex;flex-direction:column;gap:.35rem;width:38rem}
 /* manage groups */
 #catList{overflow:hidden;display:flex;flex-direction:column;gap:.2rem;height:52vh;width:34rem;position:relative}
@@ -398,14 +402,19 @@ function modalKey(m, k, e) {
 const btn = (label, act, cls) => { const b = el('div', 'mb ' + (cls || ''), label); b._act = act; return b; };
 
 /* ---- on-screen keyboard (a physical keyboard types into it too) ---- */
-function osk({ title, value, mask, okLabel, hint, focusOk }) {
+function osk({ title, value, mask, okLabel, hint, focusOk, recent, onClearRecent }) {
   return new Promise((resolve) => {
     const m = modal('osk');
     let v = value || '', shift = false, show = !mask, done = false;
     const finish = (r) => { if (done) return; done = true; m.close(r); };
     m.onclose = (r) => resolve(r === undefined ? null : r);
     const inp = el('div'); inp.id = 'oskIn';
-    const draw = () => { inp.replaceChildren(document.createTextNode(show ? v : '•'.repeat(v.length)), el('u')); };
+    const rec = el('div'); rec.id = 'oskRecent'; // recent searches: shown only while the box is empty
+    const draw = () => {
+      inp.replaceChildren(document.createTextNode(show ? v : '•'.repeat(v.length)), el('u'));
+      const was = rec.hidden; rec.hidden = !rec.childElementCount || v !== '';
+      if (rec.hidden && !was && m.foc && rec.contains(m.foc)) m.focus(keys.querySelector('.k'));
+    };
     const keys = el('div'); keys.id = 'oskKeys';
     const add = (row, label, act, cls) => { const b = btn(label, act, 'k ' + (cls || '')); row.append(b); return b; };
     const rows = ['1234567890', 'qwertyuiop', 'asdfghjkl-', 'zxcvbnm._@'];
@@ -429,9 +438,14 @@ function osk({ title, value, mask, okLabel, hint, focusOk }) {
     const okB = add(r6, okLabel || 'OK', () => finish(v), 'w2 primary');
     keys.append(r6);
     const refresh = () => { for (const b of letterBtns) if (/[a-z]/.test(b._ch)) b.textContent = shift ? b._ch.toUpperCase() : b._ch; shiftB.classList.toggle('primary', shift); };
-    m.box.append(el('h2', '', title), ...(hint ? [el('p', '', hint)] : []), inp, keys);
+    let firstRec = null;
+    if (recent && recent.length) {
+      for (const q of recent) { const b = btn(q, () => finish(q), 'rc'); rec.append(b); firstRec = firstRec || b; }
+      rec.append(btn('Clear recent', () => { if (onClearRecent) onClearRecent(); rec.replaceChildren(); firstRec = null; draw(); m.focus(keys.querySelector('.k')); }, 'rc rcx'));
+    }
+    m.box.append(el('h2', '', title), ...(hint ? [el('p', '', hint)] : []), inp, rec, keys);
     draw();
-    m.focus(focusOk ? okB : keys.querySelector('.k')); // a pre-filled search starts on its Search button
+    m.focus(focusOk ? okB : (firstRec || keys.querySelector('.k'))); // a pre-filled search starts on its Search button
     m.onkey = (k, e) => {
       if (e && e.key && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { typed(e.key); return true; }
       if (e && e.key === 'Backspace') { v = v.slice(0, -1); draw(); return true; }
@@ -1391,7 +1405,9 @@ function setZone(z) {
 
 /* ---------- Search ---------- */
 /* Search in Live TV: channels from every provider, listed by provider; picking one opens that provider's guide on it */
-let liveQ = '';
+const RECENT_KEY = 'tv.recentSearches';
+const recentSearches = () => { try { const a = JSON.parse(store.get(RECENT_KEY) || '[]'); return Array.isArray(a) ? a.filter((x) => typeof x === 'string').slice(0, 5) : []; } catch { return []; } };
+const addRecent = (q) => { store.set(RECENT_KEY, JSON.stringify([q, ...recentSearches().filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 5))); };
 const LS = { on: false, q: '', secs: [], flat: [], i: 0, top: 0, cols: 4, cards: new Map(), ent: [] };
 const lsOn = () => S.mode === 'tv' && LS.on;
 function lsOff() {
@@ -1401,9 +1417,10 @@ function lsOff() {
   if (S.items.length) { layoutGuide(); renderGuide(); }
 }
 async function doSearch(pre) { // pre: text to start with ("Find this channel"); the cursor then starts on Search
-  const q = await osk({ title: 'Search channels', value: pre != null ? pre : liveQ, okLabel: 'Search', hint: 'Searches the groups you chose, in every provider.', focusOk: pre != null });
+  const q = await osk({ title: 'Search channels', value: pre != null ? pre : '', okLabel: 'Search', hint: 'Searches the groups you chose, in every provider.', focusOk: pre != null, recent: pre != null ? [] : recentSearches(), onClearRecent: () => store.set(RECENT_KEY, '[]') });
   if (!q || !q.trim()) return;
-  liveQ = q.trim();
+  const liveQ = q.trim();
+  if (pre == null) addRecent(liveQ);
   toast('Searching…', 12000);
   const enc = encodeURIComponent(liveQ);
   const res = await Promise.all(S.providers.map(async (p) => {
