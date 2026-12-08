@@ -6,7 +6,17 @@ New changes go under **Unreleased** until a release is tagged.
 
 ## Unreleased
 
+Added
+- **One search for channels and shows.** Search finds channels by name and the channels that have a show on right now, in
+  separate blocks for each provider. Closer matches come first, and accents, "&" and a leading "The" no longer get in the way.
+- **Find** on the full screen menu and the guide's channel menu opens that search pre-filled with the program that is on,
+  to move to another channel or provider when a stream is not behaving.
+- **Recent searches.** Search opens blank with your last five searches to pick from, and Clear recent.
+- **Full screen when idle.** A playing channel in the preview goes full screen after 30 seconds, 1 minute or 2 minutes
+  without a key press (Settings; Off turns it off).
+
 Changed
+- Guide titles that only repeat the channel's own name (common on 24/7 channels) now show the channel's trimmed name.
 - The rewind buffer for HLS channels is now built in the server instead of through ffmpeg. Playback starts as soon as the first
   segment is saved, and a provider outage no longer ends the buffer: it waits and carries on when the provider is back.
 
