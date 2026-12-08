@@ -574,7 +574,8 @@ const S = {
   triedTs: false, netRetries: 0, mediaRetries: 0, epg: [], playSeq: 0, needTap: false, wake: null, truncated: false,
   timers: { pause: null, hidden: null, waiting: null, fs: null }, loadSeq: 0
 };
-const settings = Object.assign({ pauseStop: 120, hiddenStop: 120, cc: 0, ccSize: 1, uiSize: 1, resume: 0, autoFs: 1 }, (() => { try { return JSON.parse(store.get('tv.settings')) || {}; } catch { return {}; } })());
+const settings = Object.assign({ pauseStop: 120, hiddenStop: 120, cc: 0, ccSize: 1, uiSize: 1, resume: 0, autoFs: 60 }, (() => { try { return JSON.parse(store.get('tv.settings')) || {}; } catch { return {}; } })());
+if (settings.autoFs === 1) settings.autoFs = 30; // saved when it was only on or off, and on meant 30 seconds
 const saveSettings = () => store.set('tv.settings', JSON.stringify(settings));
 const TV_BUILD = 'nov11-i'; let sizeFoot = null;
 const UI_SIZES = [[0, 'Small'], [1, 'Medium'], [2, 'Large']]; // Medium is the stylesheet's own size; the others only add a class (see html.sz0 / html.sz2)
@@ -1332,7 +1333,7 @@ async function flushEpg() {
 function paintHighlight() {
   const hl = $('#hl'), base = hl.dataset.base || '';
   if (S.mode === 'vod') { const v = V.items[V.i]; hl.textContent = zone === 'guide' && v ? v.n + (v.y ? `  (${v.y})` : '') + (V.sel && V.sel.k === 'search' && v.pid ? `   ${v.k === 'show' ? 'Show' : 'Movie'} · ${(prov(v.pid) || {}).name || ''}` : '') : base; return; }
-  if (lsOn()) { const t = LS.flat[LS.i]; hl.textContent = zone === 'guide' && t ? `${t.c.n}   ${t.pn}` : base; return; }
+  if (lsOn()) { const t = LS.flat[LS.i]; hl.textContent = zone === 'guide' && t ? `${t.c.n}   ${t.pn}` + (t.c.pg ? `   ·   ${t.c.pg}` : '') : base; return; }
   const it = S.items[G.i];
   if (zone === 'guide' && it && S.sel) {
     const p = cellAt(progsOf(it), G.gt);
@@ -1543,6 +1544,7 @@ async function lsMenu() {
 
 /* ---------- Settings ---------- */
 const PAUSE_OPTS = [[0, 'Never'], [15, 'After 15 seconds'], [45, 'After 45 seconds'], [120, 'After 2 minutes'], [300, 'After 5 minutes']];
+const AUTO_FS_OPTS = [[0, 'Off'], [30, 'After 30 seconds'], [60, 'After 1 minute'], [120, 'After 2 minutes']];
 const HIDDEN_OPTS = [[0, 'Never'], [60, 'After 1 minute'], [120, 'After 2 minutes'], [300, 'After 5 minutes'], [900, 'After 15 minutes']];
 function openSettings() {
   const m = modal(); m.box.id = 'setBox';
@@ -1558,7 +1560,7 @@ function openSettings() {
   const optLabel = (opts, key) => () => (opts.find((o) => o[0] === settings[key]) || opts[0])[1];
   const first = row('Captions', () => (settings.cc ? 'On' : 'Off'), () => { settings.cc = settings.cc ? 0 : 1; saveSettings(); drawCC(); });
   row('Caption size', () => CC_SIZES[settings.ccSize][0], (d) => { settings.ccSize = (settings.ccSize + d + CC_SIZES.length) % CC_SIZES.length; saveSettings(); sizeCaptions(); });
-  row('Full screen after 30 s idle', () => (settings.autoFs ? 'On' : 'Off'), () => { settings.autoFs = settings.autoFs ? 0 : 1; saveSettings(); lastKeyAt = Date.now(); });
+  { const cyc = opt(AUTO_FS_OPTS, 'autoFs'); row('Full screen when idle', optLabel(AUTO_FS_OPTS, 'autoFs'), (d) => { cyc(d); lastKeyAt = Date.now(); }); }
   row('Play the last channel on start', () => (settings.resume ? 'On' : 'Off'), () => { settings.resume = settings.resume ? 0 : 1; saveSettings(); });
   row('Stop the stream when paused', optLabel(PAUSE_OPTS, 'pauseStop'), opt(PAUSE_OPTS, 'pauseStop'));
   row('Text and layout size', () => (UI_SIZES.find((x) => x[0] === settings.uiSize) || UI_SIZES[1])[1], (d) => {
@@ -1963,11 +1965,10 @@ function handle(k, e) {
 }
 let okHold = null, okSwallow = false;
 const byPerson = () => Date.now() - lastKeyAt < 2500;
-/* with "Full screen after 30 s idle" on: a live channel playing in the preview goes full screen once nothing has been pressed for 30 s */
-const AUTO_FS_MS = 30000;
+/* with "Full screen when idle" set: a live channel playing in the preview goes full screen once nothing has been pressed for that long */
 setInterval(() => {
   if (!settings.autoFs || fullscreen || S.mode !== 'tv' || S.vod || CARRY || MODALS.length || !$('#gate').hidden) return;
-  if (!S.current || !S.playing || document.hidden || Date.now() - lastKeyAt < AUTO_FS_MS) return;
+  if (!S.current || !S.playing || document.hidden || Date.now() - lastKeyAt < settings.autoFs * 1000) return;
   setFullscreen(true);
 }, 1000);
 document.addEventListener('keyup', (e) => { lastKeyAt = Date.now();
