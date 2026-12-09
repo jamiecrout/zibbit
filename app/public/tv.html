@@ -2284,6 +2284,19 @@ function wallMove(k) {
   else if (k === 'pgdn') i = Math.min(n - 1, i + c * V.rows);
   V.i = i; paintWall();
   if (V.items.length - i < c * 3 && V.sel && V.sel.k === 'list') vodMore();
+  vodRest();
+}
+/* the details of the highlighted movie or show come into the preview once the cursor has rested on it for a moment (0.3 s), as the guide does */
+let vodRestTimer = 0;
+function vodRest() {
+  clearTimeout(vodRestTimer);
+  const at = V.items[V.i];
+  vodRestTimer = setTimeout(() => {
+    const it = V.items[V.i];
+    if (!it || it !== at || it.clear || S.mode !== 'vod' || zone !== 'guide' || document.querySelector('.modal')) return;
+    if (V.detail && V.detail.shown && sameTitle(V.detail.it, it)) return; // already showing
+    vodShowDetail(it);
+  }, 300);
 }
 
 /* ---------- details in the preview, then play ---------- */
