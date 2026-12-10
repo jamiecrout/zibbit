@@ -1133,7 +1133,7 @@ function rewritePlaylistCore(text, baseUrl, meta) {
     // deterministic: a rolling live playlist must show the same URL for the same segment on every reload
     try {
       if (meta.k === 'ingest') return '/__ingest/' + seal({ u: new URL(u, baseUrl).href, p: meta.p, s: meta.s, k: 'ingest' }, true) + (ext || '');
-      return '/x/' + seal({ u: new URL(u, baseUrl).href, p: meta.p, s: meta.s, c: meta.c }, true);
+      return '/x/' + seal({ u: new URL(u, baseUrl).href, p: meta.p, s: meta.s, c: meta.c }, true) + (meta.lt ? '?lt=' + encodeURIComponent(meta.lt) : '');
     } catch { return u; }
   };
   const lines = text.split(/\r?\n/);
@@ -1168,7 +1168,7 @@ function rewritePlaylistCore(text, baseUrl, meta) {
       e.urls = [raw.href, ...e.urls.filter((x) => x !== raw.href)].slice(0, 3);
     }
     const tok = seal({ k: meta.k === 'ingest' ? 'ingest' : 'seg', p: meta.p, s: meta.s, c: meta.k === 'ingest' ? undefined : meta.c, f }, true);
-    return meta.k === 'ingest' ? '/__ingest/' + tok + (after || '') : '/x/' + tok;
+    return meta.k === 'ingest' ? '/__ingest/' + tok + (after || '') : '/x/' + tok + (meta.lt ? '?lt=' + encodeURIComponent(meta.lt) : '');
   }).join('\n');
 }
 
@@ -2364,6 +2364,30 @@ async function handleAdmin(req, res, user, url) {
   if (!adminIpAllowed(ip)) return json(res, 403, { error: 'Admin settings are limited to certain addresses, and this one is not on the list.', ip: ipLog(ip) });
   let m;
 
+  /* streaming links: one channel at an address that needs no sign-in */
+  if (pn === '/api/admin/links' && method === 'GET') {
+    return json(res, 200, { links: readLinks().map((L) => { const pv = providers.get(L.p), cat = catalogs.get(L.p), ch = cat && cat.byId.get(L.s); return { id: L.id, provider: pv ? pv.name : L.p, channel: ch ? dispName(ch.n) : L.n || L.s, by: L.by || '', at: L.at || 0 }; }), public: FILE_SETTINGS.linksPublic === true });
+  }
+  if (pn === '/api/admin/links' && method === 'POST') {
+    const b = await readBody(req, 4096);
+    const p = providers.get(String(b.p || '')), sid = String(b.s || '');
+    if (!p || !/^\d+$/.test(sid)) return json(res, 400, { error: 'Pick a channel first.' });
+    const cat = await getCatalog(p), ch = cat.byId.get(sid);
+    if (!ch) return json(res, 404, { error: 'That channel isn’t in the list (any more).' });
+    const all = readLinks();
+    let L = all.find((x) => x.p === p.id && x.s === sid && x.by === (user ? user.name : ''));
+    if (!L) { L = { id: crypto.randomBytes(6).toString('hex'), p: p.id, s: sid, n: dispName(ch.n), by: user ? user.name : '', at: Date.now() }; all.push(L); writeLinks(all); console.log(`[zibbit] streaming link made for ${p.name}: ${L.n} (by ${L.by || 'admin'})`); }
+    return json(res, 200, { id: L.id, path: `/live/${p.id}/${sid}.m3u8?lt=${linkToken(L)}`, public: FILE_SETTINGS.linksPublic === true });
+  }
+  if (pn === '/api/admin/links/revoke' && method === 'POST') {
+    const b = await readBody(req, 4096), all = readLinks(), keep = all.filter((x) => x.id !== String(b.id || ''));
+    if (keep.length === all.length) return json(res, 404, { error: 'That link is already gone.' });
+    writeLinks(keep);
+    stopSessions((x) => x.u === 'link:' + String(b.id));
+    console.log(`[zibbit] streaming link revoked: ${String(b.id).slice(0, 12)}`);
+    return json(res, 200, { ok: true });
+  }
+
   /* people */
   if (pn === '/api/admin/users' && method === 'GET') {
     return json(res, 200, { users: getUsers(true).map((u) => ({ name: u.name, role: isAdmin(u) ? 'admin' : 'user', mustChange: !!u.mustChange, you: u.name === user.name, hasPin: !!stateFor(u).data.pin, pinWait: pinLock.wait('pin|' + u.name) })), adultLock: ADULT_ON });
@@ -2561,6 +2585,7 @@ async function handleAdmin(req, res, user, url) {
       stripSuperscripts: calcStrip(),
       epgNameMatch: f.epgNameMatch !== false,
       epgProviderFallback: f.epgProviderFallback === true,
+      linksPublic: f.linksPublic === true,
       convertEac3Audio: f.convertEac3Audio !== false,
       adultLock: ADULT_ON,
       adultWords: f.adultWords != null ? String(f.adultWords) : adult.DEFAULT_WORDS,
@@ -2589,6 +2614,7 @@ async function handleAdmin(req, res, user, url) {
     if ('epgNameMatch' in b) s0.epgNameMatch = !!b.epgNameMatch;
     if ('epgProviderFallback' in b) s0.epgProviderFallback = !!b.epgProviderFallback;
     if ('convertEac3Audio' in b) s0.convertEac3Audio = !!b.convertEac3Audio;
+    if ('linksPublic' in b) s0.linksPublic = !!b.linksPublic;
     if ('adultLock' in b && !!b.adultLock !== (s0.adultLock === true)) {
       const mine = stateFor(user);
       if (b.adultLock) { if (!mine.data.pin) return json(res, 400, { error: 'Set your own PIN first.', needPin: true }); s0.adultLock = true; }
@@ -2763,6 +2789,32 @@ async function handlePairApprove(req, res, user, approve) {
   return json(res, 200, { ok: true });
 }
 
+
+/* ---------- streaming links ----------
+ * A link is one provider's one channel at an address that needs no sign-in, for a program such as ErsatzTV that can't sign in. The address
+ * carries a sealed token (?lt=...) that names the link, the provider and the channel; it opens that channel and the pieces of its stream, and
+ * nothing else. Links are listed in links.json so an admin can revoke one without touching the rest. By default they work only from the home
+ * network; "linksPublic" in settings lets them work from anywhere. They play with the settings of the admin who made them (rewind, adult lock). */
+const LINKS_FILE = path.join(CONFIG_DIR, 'links.json');
+const readLinks = () => { try { const j = JSON.parse(fs.readFileSync(LINKS_FILE, 'utf8')); return Array.isArray(j) ? j : []; } catch { return []; } };
+const writeLinks = (l) => { const tmp = LINKS_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(l), { mode: 0o600 }); fs.renameSync(tmp, LINKS_FILE); };
+const linkToken = (L) => seal({ k: 'link', id: L.id, p: L.p, s: L.s }, true);
+const onHomeNetwork = (ipStr) => { const ip = ipParse(ipStr); return !!ip && ALWAYS_OK.some((c) => inCidr(ip, c)); };
+/* a request that carries ?lt=: returns { link, user } when it may go ahead, or { error, code } */
+function linkCheck(req, lt, pn) {
+  const t = unseal(String(lt || ''));
+  const L = t && t.k === 'link' ? readLinks().find((x) => x.id === t.id && x.p === t.p && x.s === t.s) : null;
+  if (!L) return { code: 401, error: 'This link is not valid (any more).' };
+  let m = pn.match(/^\/live\/([a-z0-9_-]+)\/(\d+)(?:\.(?:m3u8|ts)|\/s\d+\.ts)$/), x;
+  if (m) { if (m[1] !== L.p || m[2] !== L.s) return { code: 403, error: 'This link is for another channel.' }; }
+  else if ((m = pn.match(/^\/x\/([A-Za-z0-9_-]+)$/)) && (x = unseal(m[1]))) { if (x.p !== L.p || (x.s && x.s !== L.s)) return { code: 403, error: 'This link is for another channel.' }; }
+  else return { code: 403, error: 'This link can only play its channel.' };
+  if (FILE_SETTINGS.linksPublic !== true && !onHomeNetwork(clientIp(req))) return { code: 403, error: 'Streaming links only work from the home network.' };
+  let user = null;
+  if (authMode() === 'users') { user = getUsers(true).find((u) => u.name === L.by && !u.tv) || null; if (!user) return { code: 401, error: 'This link is not valid (any more).' }; }
+  return { link: L, user };
+}
+
 const cleanCid = (c) => (/^[A-Za-z0-9_-]{1,40}$/.test(String(c || '')) ? String(c) : '');
 
 /* a local file with range support (a recording the player seeks in) */
@@ -2807,7 +2859,14 @@ async function route(req, res) {
     if (!/^https?:\/\//i.test(t.u || '')) { res.writeHead(404); return res.end('not found'); }
     return pipeUpstream(req, res, t.u, { p: t.p, s: t.s, k: 'ingest' });
   }
-  if (mode === 'basic') {
+  let link = null; // a streaming link: this request is for one channel and needs no sign-in
+  const lt = url.searchParams.get('lt');
+  if (lt && (req.method === 'GET' || req.method === 'HEAD') && /^\/(live|x)\//.test(pn)) {
+    const c = linkCheck(req, lt, pn);
+    if (c.error) return json(res, c.code, { error: c.error });
+    link = c.link; user = c.user;
+  }
+  if (link) { /* checked above */ } else if (mode === 'basic') {
     if (!authOk(req)) {
       res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="zibbit"' });
       return res.end('authentication required');
@@ -2831,7 +2890,7 @@ async function route(req, res) {
       return json(res, 403, { error: 'Choose a new password first.', mustChange: true });
     }
   }
-  const uname = user ? user.name : '';
+  const uname = link ? 'link:' + link.id : user ? user.name : '';
   const st = stateFor(user);
   if (ADULT_ON && user && /^\/(live|vod)\//.test(pn)) unlocks.touch(devKey(req), user.name); // watching counts as being there
 
@@ -2842,9 +2901,9 @@ async function route(req, res) {
     const l = t && t.f ? segUrls(t) : null; // a segment named by file name: where it lives is looked up
     if (t && t.f && !l) { res.writeHead(404); return res.end('not listed (any more)'); }
     if (!t || !(l || (t.u && /^https?:\/\//i.test(t.u)))) { res.writeHead(400); return res.end('bad token'); }
-    if (t.s && evicted.has([uname, t.c || '', t.p].join('|'))) return json(res, 410, { error: 'taken over' });
+    if (!link && t.s && evicted.has([uname, t.c || '', t.p].join('|'))) return json(res, 410, { error: 'taken over' });
     if (ADULT_ON && user && t.k !== 'icon') unlocks.touch(devKey(req), user.name);
-    return pipeUpstream(req, res, l ? l[0] : t.u, { p: t.p, s: t.s, k: l ? undefined : t.k, c: t.c, u: uname, alts: l ? l.slice(1) : undefined });
+    return pipeUpstream(req, res, l ? l[0] : t.u, { p: t.p, s: t.s, k: l ? undefined : t.k, c: t.c, u: uname, lt: link ? lt : undefined, alts: l ? l.slice(1) : undefined });
   }
 
   /* movie and episode files, passed through with range requests so the player can seek */
@@ -2893,7 +2952,7 @@ async function route(req, res) {
     const job = p ? transcode.touch(`${p.id}-${m[2]}`) : null;
     if (!job) { res.writeHead(404); return res.end('not running'); }
     const cid = cleanCid(url.searchParams.get('cid'));
-    if (evicted.has([uname, cid, p.id].join('|'))) return json(res, 410, { error: 'taken over' });
+    if (!link && evicted.has([uname, cid, p.id].join('|'))) return json(res, 410, { error: 'taken over' });
     const ss = sess(p.id, m[2], uname, cid);
     return fs.readFile(path.join(job.dir, m[3]), (err, data) => {
       if (err) {
@@ -2917,7 +2976,7 @@ async function route(req, res) {
     const p = providers.get(m[1]);
     if (!p) { res.writeHead(404); return res.end('unknown provider'); }
     const cid = cleanCid(url.searchParams.get('cid'));
-    if (evicted.has([uname, cid, p.id].join('|'))) return json(res, 410, { error: 'taken over' });
+    if (!link && evicted.has([uname, cid, p.id].join('|'))) return json(res, 410, { error: 'taken over' });
     if (ADULT_ON && user) { // a locked channel is refused here, whatever address was used to ask for it
       const cat0 = await getCatalog(p), ch0 = cat0.byId.get(m[2]);
       if (ch0 && adultSets(req, user, p, 'live', cat0.categories).hide.has(ch0.c)) return json(res, 403, { error: LOCKED_MSG, locked: true });
@@ -2973,7 +3032,7 @@ async function route(req, res) {
         if (useRewind && !fixAudio) { // the buffer could not start: this channel plays directly, as it always did, and is not tried again for a while
           rewindBad.set(rwKey, Date.now());
           console.log(`[zibbit] ${p.name}: channel ${m[2]} could not be buffered for rewind (${String(e.message || '').slice(0, 80).replace(/https?:\/\/\S+/g, '…')}); playing it directly${e.detail ? ' | ffmpeg said: ' + String(e.detail).replace(/https?:\/\/\S+/g, '…').replace(/\s+/g, ' ').slice(-300) : ''}`);
-          return pipeUpstream(req, res, liveTarget, { p: p.id, s: m[2], c: cid, u: uname });
+          return pipeUpstream(req, res, liveTarget, { p: p.id, s: m[2], c: cid, u: uname, lt: link ? lt : undefined });
         }
         /* the provider login must never reach a log or a reply */
         const hide = (x) => { let v = String(x || ''); for (const sec of [p.password, p.username, encodeURIComponent(p.password || ''), encodeURIComponent(p.username || '')]) if (sec && sec.length > 2) v = v.split(sec).join('…'); return v; };
@@ -2985,12 +3044,12 @@ async function route(req, res) {
       try { text = fs.readFileSync(path.join(job.dir, 'index.m3u8'), 'utf8'); } catch { return json(res, 502, { error: 'The stream stopped before it started.' }); }
       ss.last = Date.now();
       if (job.keepSec > 0) { transcode.noteWant(job, uname + '|' + cid, rwSec); text = transcode.windowPlaylist(text, rwSec, job.floor, job.dbase); }
-      const q = `?cid=${encodeURIComponent(cid)}`;
+      const q = `?cid=${encodeURIComponent(cid)}${link ? '&lt=' + encodeURIComponent(lt) : ''}`;
       text = text.split(/\r?\n/).map((l) => (/^s\d+\.ts$/.test(l.trim()) ? `${m[2]}/${l.trim()}${q}` : l)).join('\n');
       res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
       return res.end(text);
     }
-    return pipeUpstream(req, res, liveTarget, { p: p.id, s: m[2], c: cid, u: uname });
+    return pipeUpstream(req, res, liveTarget, { p: p.id, s: m[2], c: cid, u: uname, lt: link ? lt : undefined });
   }
 
   if (pn === '/api/me' && req.method === 'GET') return json(res, 200, { name: user ? user.name : null, tv: !!(user && user.tv), mode, role: user ? (isAdmin(user) ? 'admin' : 'user') : (mode === 'users' ? null : 'admin'), mustChange: !!(user && user.mustChange), rewind: user || mode !== 'users' ? rewindMine(stateFor(user)) : undefined, rec: user || mode !== 'users' ? recorder.available() : undefined, version: user || mode !== 'users' ? VERSION : undefined }); // the version is only for people who are signed in

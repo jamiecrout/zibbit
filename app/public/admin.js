@@ -246,6 +246,21 @@ function removeUser(u) {
 
 /* ---------- recovery key and backup (in Security) ---------- */
 const fmtSize = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB');
+async function appendLinks(s) { // streaming links: one channel each, no sign-in, for programs such as ErsatzTV
+  let j;
+  try { j = await api('/api/admin/links'); } catch (e) { body.append(note(e.message, 'bad')); return; }
+  body.append(heading('Streaming links'));
+  body.append(note('A streaming link plays one channel without signing in, for a program such as ErsatzTV. Make one from a channel: open a channel’s guide sheet in edit mode and choose Copy streaming link. Anyone who has a link can watch that channel until you remove it here.'));
+  const pub = check('Let links work from outside the home network', j.public, 'Off: a link only works from addresses on your home network. On: the link is the only protection, so keep it private.');
+  pub.box.addEventListener('change', async () => { try { await send('/api/admin/settings', { linksPublic: pub.box.checked }, 'PUT'); toast('Saved'); } catch (e) { toast(e.message); pub.box.checked = !pub.box.checked; } });
+  body.append(pub.row);
+  if (!j.links.length) body.append(note('No links yet.'));
+  for (const L of j.links) {
+    body.append(row(L.channel, `${L.provider}${L.by ? ', made by ' + L.by : ''}${L.at ? ', ' + new Date(L.at).toLocaleDateString() : ''}`, [['Remove', async () => {
+      try { await send('/api/admin/links/revoke', { id: L.id }, 'POST'); toast('Removed'); renderSecurity(); } catch (e) { toast(e.message); }
+    }]]));
+  }
+}
 async function appendBackup() {
   let j;
   try { j = await api('/api/admin/backup'); } catch (e) { body.append(note(e.message || 'Something went wrong.', 'bad')); return; }
@@ -473,6 +488,7 @@ async function renderSecurity() {
   body.replaceChildren();
   if (!(await appendPeople())) return;
   await appendBackup();
+  await appendLinks(s);
   body.append(heading('Sign-in protection'));
   const hdr = input('text', s.trustIpHeader, { placeholder: 'Leave blank unless a proxy sets one', disabled: s.trustIpHeaderLockedByEnv ? '' : null });
   if (!s.trustIpHeaderLockedByEnv) hdr.removeAttribute('disabled');

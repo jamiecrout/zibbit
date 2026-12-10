@@ -412,6 +412,7 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;text-decorat
   <div class="dhead"><h2 id="guideTitle">Guide</h2><button class="btn" data-close>Done</button></div>
   <div class="dbody">
     <div class="field" id="guideNow"></div>
+    <div class="field" id="linkRow"><button class="btn" id="linkMake" type="button">Copy streaming link</button><input id="linkOut" type="text" readonly hidden aria-label="Streaming link" style="width:100%;margin-top:8px"><small id="linkNote">An address for this channel that needs no sign-in, for a program such as ErsatzTV. Anyone who has it can watch this channel.</small></div>
     <div class="dhead"><input id="guideFind" type="search" placeholder="Copy the guide from another channel" autocomplete="off"></div>
     <div id="guideResults"></div>
     <div class="field" id="guideClearRow" hidden><button class="btn" id="guideClear" type="button">Stop using a copied guide</button></div>
@@ -1111,6 +1112,7 @@ async function guideOpen(it) {
   $('#guideFind').value = '';
   $('#guideResults').replaceChildren();
   $('#guideClearRow').hidden = true;
+  $('#linkOut').hidden = true; $('#linkOut').value = '';
   openDialog($('#guideSheet'));
   try { guideShow(await api(`/api/p/${S.pid}/epg-link?s=${it.s}`)); } catch (e) { $('#guideNow').textContent = e.message; }
 }
@@ -1142,6 +1144,17 @@ async function guideSearch() {
   } catch (e) { box.replaceChildren(el('div', 'field', 'Couldn’t search: ' + e.message)); }
 }
 $('#guideFind').addEventListener('input', () => { clearTimeout(guideTimer); guideTimer = setTimeout(guideSearch, 250); });
+$('#linkMake').addEventListener('click', async () => {
+  const out = $('#linkOut'), note = $('#linkNote');
+  try {
+    const j = await send('/api/admin/links', { p: S.pid, s: guideFor.s }, 'POST');
+    out.value = location.origin + j.path;
+    out.hidden = false; out.focus(); out.select();
+    let copied = false;
+    try { await navigator.clipboard.writeText(out.value); copied = true; } catch { try { copied = document.execCommand('copy'); } catch { /* the address is selected for copying by hand */ } }
+    note.textContent = (copied ? 'Copied. ' : 'Select the address above and copy it. ') + (j.public ? '' : 'It only works from your home network. ') + 'The address you opened Zibbit with is the one in the link, so open Zibbit by its home-network address when copying for use at home. Remove a link under Admin settings, Security.';
+  } catch (e) { toast(e.message || 'Couldn’t make the link'); }
+});
 $('#guideClear').addEventListener('click', () => guideApply({ clear: true }, 'Back to the automatic guide match'));
 $('#btnEdit').addEventListener('click', async () => {
   if (S.edit) { S.edit = false; await flushChannelOrder(); } else S.edit = true;

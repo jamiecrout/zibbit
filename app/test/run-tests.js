@@ -459,6 +459,51 @@ async function main() {
 
     r = await A('GET', '/live/alpha-tv/101.m3u8');
     ok(r.status === 200 && r.t.includes('#EXTM3U'), 'Xtream channel still plays');
+    { // streaming links: one channel, no sign-in, home network only unless allowed, removable
+      console.log('streaming links');
+      const bare = async (pth, hdr) => { const q = await fetch(base + pth, { headers: hdr || {}, redirect: 'manual' }); return { status: q.status, t: await q.text() }; };
+      const mk = await A('POST', '/api/admin/links', { p: 'alpha-tv', s: '101' });
+      ok(mk.status === 200 && /^\/live\/alpha-tv\/101\.m3u8\?lt=[\w-]+$/.test(mk.j.path || ''), 'an admin can make a streaming link for one channel');
+      const again = await A('POST', '/api/admin/links', { p: 'alpha-tv', s: '101' });
+      ok(again.j && again.j.path === mk.j.path, 'asking again gives the same link, not a new one');
+      const nope = await A('POST', '/api/admin/links', { p: 'alpha-tv', s: '99999' });
+      ok(nope.status === 404, 'no link for a channel that is not in the list');
+      let q = await bare(mk.j.path);
+      ok(q.status === 200 && q.t.includes('#EXTM3U'), 'the link plays with no sign-in');
+      const seg = (q.t.split(/\r?\n/).find((l) => l && !l.startsWith('#')) || '').trim();
+      ok(/[?&]lt=[\w-]+$/.test(seg), 'every address in the playlist carries the link, so a player that cannot sign in can follow it');
+      if (seg) {
+        const abs = seg.startsWith('/') ? seg : '/live/alpha-tv/' + seg;
+        const sq = await bare(abs); ok(sq.status !== 401 && sq.status !== 403, 'a piece of the stream is let through by the link (status ' + sq.status + ')');
+        const sq2 = await bare(abs.replace(/[?&]lt=.*/, '')); ok(sq2.status === 401, 'the same piece without the link still needs sign-in');
+        const sq3 = await bare('/live/alpha-tv/102/s0.ts?lt=' + mk.j.path.split('lt=')[1]); ok(sq3.status === 403, 'and a piece of another channel is refused');
+      }
+      { // a provider playlist that is not buffered: its pieces come back as /x/ addresses that carry the link
+        await A('PUT', '/api/admin/settings', { rewindMinutes: 0 });
+        const q0 = await bare(mk.j.path), x0 = (q0.t.split(/\r?\n/).find((l) => l && !l.startsWith('#')) || '').trim();
+        ok(/^\/x\/[\w-]+\?lt=[\w-]+$/.test(x0), 'without the buffer, the provider\'s own pieces are addressed through the link too');
+        if (x0) { const xr = await bare(x0); ok(xr.status !== 401 && xr.status !== 403, 'and are let through (status ' + xr.status + ')'); const xr2 = await bare(x0.replace(/\?lt=.*/, '')); ok(xr2.status === 401, 'but not without it'); }
+        await A('PUT', '/api/admin/settings', { rewindMinutes: 60 });
+      }
+      q = await bare('/live/alpha-tv/102.m3u8?lt=' + mk.j.path.split('lt=')[1]);
+      ok(q.status === 403, 'a link opens only its own channel');
+      q = await bare(mk.j.path.slice(0, -3) + 'abc');
+      ok(q.status === 401, 'an altered link is refused');
+      q = await bare('/api/providers?lt=' + mk.j.path.split('lt=')[1]);
+      ok(q.status === 401, 'a link opens nothing but its channel');
+      q = await bare(mk.j.path, { 'X-Forwarded-For': '8.8.8.8' });
+      ok(q.status === 403 && /home network/.test(q.t), 'from outside the home network a link is refused');
+      await A('PUT', '/api/admin/settings', { linksPublic: true });
+      q = await bare(mk.j.path, { 'X-Forwarded-For': '8.8.8.8' });
+      ok(q.status === 200, 'with the setting on, it works from outside');
+      await A('PUT', '/api/admin/settings', { linksPublic: false });
+      const lst = await A('GET', '/api/admin/links');
+      ok(lst.j && lst.j.links.length === 1 && lst.j.links[0].channel && !JSON.stringify(lst.j).includes('lt='), 'the list shows the link by channel name, without the secret');
+      const rv = await A('POST', '/api/admin/links/revoke', { id: lst.j.links[0].id });
+      ok(rv.status === 200, 'a link can be removed');
+      q = await bare(mk.j.path);
+      ok(q.status === 401, 'a removed link stops working');
+    }
     // a provider cannot send the server to other addresses inside the network: a redirect off the provider to a private address is refused
     r = await A('GET', '/live/alpha-tv/7001.m3u8');
     ok(r.status === 403 && !JSON.stringify(r.j || r.t || '').includes('TOP SECRET'), 'a redirect from the provider to a private address is refused (and nothing from it is passed on)');

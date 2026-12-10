@@ -14,6 +14,9 @@ Added
 - **Recent searches.** Search opens blank with your last five searches to pick from, and Clear recent.
 - **Full screen when idle.** A playing channel in the preview goes full screen after 30 seconds, 1 minute or 2 minutes
   without a key press (Settings; Off turns it off).
+- **Streaming links.** An admin can make an address for one channel that needs no sign-in (a channel's guide sheet, Copy
+  streaming link), for a program such as ErsatzTV that can't sign in. It opens that one channel and nothing else, works only
+  from the home network unless you allow outside use, and can be removed under Admin settings, Security.
 
 Changed
 - Guide titles that only repeat the channel's own name (common on 24/7 channels) now show the channel's trimmed name.
