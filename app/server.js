@@ -1618,8 +1618,11 @@ function serveStatic(req, res, pathname) {
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); return res.end('not found'); }
     const ext = path.extname(file);
-    const h = { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=86400' };
+    // every file is checked with the server on each load (a short 304 when nothing changed), so a new version is used at once after an update
+    const etag = '"' + crypto.createHash('sha1').update(data).digest('hex').slice(0, 20) + '"';
+    const h = { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache', ETag: etag };
     if (ext === '.html') h['Content-Security-Policy'] = pageCsp(data.toString('utf8'));
+    if (String(req.headers['if-none-match'] || '').split(',').some((x) => x.trim().replace(/^W\//, '') === etag)) { res.writeHead(304, h); return res.end(); }
     res.writeHead(200, h);
     res.end(data);
   });

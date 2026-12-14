@@ -459,6 +459,17 @@ async function main() {
 
     r = await A('GET', '/live/alpha-tv/101.m3u8');
     ok(r.status === 200 && r.t.includes('#EXTM3U'), 'Xtream channel still plays');
+    { // pages and scripts are checked with the server on every load, so an update shows without a hard reload
+      console.log('static files');
+      for (const f of ['/player.js', '/index.html', '/hls.min.js']) {
+        const a = await fetch(base + f), tag = a.headers.get('etag'); await a.arrayBuffer();
+        ok(a.status === 200 && /no-cache/.test(a.headers.get('cache-control') || '') && !/max-age/.test(a.headers.get('cache-control') || '') && !!tag, f + ' is sent with no-cache and an ETag');
+        const b = await fetch(base + f, { headers: { 'If-None-Match': tag } }); const t = await b.text();
+        ok(b.status === 304 && t === '', f + ' answers 304 when it has not changed');
+        const c = await fetch(base + f, { headers: { 'If-None-Match': '"old"' } }); await c.arrayBuffer();
+        ok(c.status === 200, f + ' is sent in full when the copy is old');
+      }
+    }
     { // streaming links: one channel, no sign-in, home network only unless allowed, removable
       console.log('streaming links');
       const bare = async (pth, hdr) => { const q = await fetch(base + pth, { headers: hdr || {}, redirect: 'manual' }); return { status: q.status, t: await q.text() }; };

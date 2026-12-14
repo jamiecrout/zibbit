@@ -21,6 +21,8 @@ Added
   guide again now instead of waiting for the refresh interval. If the download fails, the guide you had is kept.
 
 Changed
+- The web and TV pages and their scripts are now checked with the server on every load (a short "not changed" answer when nothing is new), so an
+  update shows without a hard reload. Before, scripts could be reused from the browser's copy for up to a day.
 - Guide titles that only repeat the channel's own name (common on 24/7 channels) now show the channel's trimmed name.
 - The rewind buffer for HLS channels is now built in the server instead of through ffmpeg. Playback starts as soon as the first
   segment is saved, and a provider outage no longer ends the buffer: it waits and carries on when the provider is back.
