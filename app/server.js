@@ -1733,6 +1733,16 @@ async function handleProviderApi(req, res, p, action, url, st, user) {
     const cat = await getCatalog(p, true);
     return json(res, 200, { fetchedAt: cat.fetchedAt, total: cat.channels.length });
   }
+  if (action === 'guide-refresh' && req.method === 'POST') { // download this provider's guide again now
+    if (!guideUrls(p)) return json(res, 400, { error: 'This provider has no guide address. An admin can set one under Providers, Edit.' });
+    ensureGuide(p); // picks up the saved copy first, so a refresh that fails keeps it
+    const g = guides.get(p.id);
+    if (g && g.loading) return json(res, 200, { ok: true, already: true });
+    for (const k of [...epgCache.keys()]) if (k.startsWith(p.id + ':')) epgCache.delete(k);
+    startGuide(p, g, guideUrls(p));
+    console.log(`[zibbit] ${user ? user.name : 'someone'} asked for a fresh guide for ${p.name}`);
+    return json(res, 200, { ok: true });
+  }
   if (action === 'channels' && req.method === 'GET') {
     const cat = await getCatalog(p);
     const q = (url.searchParams.get('q') || '').toLowerCase().trim();

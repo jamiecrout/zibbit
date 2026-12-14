@@ -617,6 +617,19 @@ async function main() {
     r = await A('GET', '/api/p/alpha-tv/epg-grid?ids=102');
     ok(r.j['102'].length === 3 && r.j['102'][0][2] === 'Alpha Now', 'the guide grid then shows the copied listings');
     ok(JSON.parse(fs.readFileSync(path.join(dir, 'epgmap.json'), 'utf8'))['alpha-tv']['102'] === 'alpha.us', 'the link is saved in epgmap.json');
+    { // Refresh guide: the provider's guide is downloaded again on request
+      const before = (await A('GET', '/api/p/alpha-tv/epg-status')).j.loadedAt;
+      await sleep(1100);
+      r = await A('POST', '/api/p/alpha-tv/guide-refresh', {});
+      ok(r.status === 200 && r.j.ok, 'Refresh guide is accepted');
+      let after = before;
+      for (let i = 0; i < 40 && !(after > before); i++) { await sleep(150); after = (await A('GET', '/api/p/alpha-tv/epg-status')).j.loadedAt; }
+      ok(after > before, 'and the guide is downloaded again (loaded ' + before + ' then ' + after + ')');
+      r = await A('GET', '/api/p/alpha-tv/epg-grid?ids=101');
+      ok(r.j['101'] && r.j['101'].length >= 1, 'the guide still shows programs afterwards');
+      r = await A('POST', '/api/p/nope/guide-refresh', {});
+      ok(r.status === 404, 'Refresh guide for a provider that is not there is refused');
+    }
     r = await A('POST', '/api/p/alpha-tv/epg-link', { s: '101', from: '102' });
     ok(r.status === 200 && r.j.guide === 'alpha.us', 'copying from a channel that has its own guide works both ways');
     r = await A('POST', '/api/p/alpha-tv/epg-link', { s: '102', from: '999999' });

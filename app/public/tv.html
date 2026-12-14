@@ -1618,6 +1618,10 @@ function openSettings() {
     m.close(); toast('Refreshing the channel list…', 8000);
     try { await send(`/api/p/${gp}/refresh`, {}, 'POST'); S.boots.delete(gp); await ensureBoot(gp); if (S.sel && S.sel.p === gp && S.mode === 'tv') await loadItems(); toast('Channel list updated'); } catch (e) { toast('Couldn’t refresh: ' + e.message); }
   }), { className: 'mb srow' }));
+  if (gp) list.append(Object.assign(btn(`Refresh guide${prov(gp) ? ' (' + prov(gp).name + ')' : ''}`, async () => { // download the provider's program guide again now
+    m.close();
+    try { const r = await send(`/api/p/${gp}/guide-refresh`, {}, 'POST'); toast(r.already ? 'The guide is already being downloaded' : 'Downloading the guide. Give it a minute or two.', 6000); } catch (e) { toast('Couldn’t refresh the guide: ' + e.message, 6000); }
+  }), { className: 'mb srow' }));
   const adultRow = Object.assign(btn('', () => {}), { className: 'mb srow' }); adultRow.hidden = true; // shown only when an admin has turned the content lock on
   const paintAdult = () => { adultRow.hidden = !S.adult.on; adultRow.replaceChildren(el('span', '', 'Content lock'), el('span', 'v', S.adult.open ? 'Unlocked. OK to lock' : 'Locked. OK to unlock')); };
   adultRow._act = async () => {

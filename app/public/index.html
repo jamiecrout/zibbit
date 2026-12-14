@@ -367,7 +367,7 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;text-decorat
         <button class="btn primary" id="saveGroups" disabled>Save groups</button>
       </div>
       <div id="cats"></div>
-      <div id="manageFoot"><span id="catalogAge"></span><button class="btn" id="refreshCatalog">Refresh channel list</button></div>
+      <div id="manageFoot"><span id="catalogAge"></span><button class="btn" id="refreshCatalog">Refresh channel list</button><button class="btn" id="refreshGuide">Refresh guide</button></div>
     </div>
   </main>
 </div>
@@ -1950,6 +1950,12 @@ $('#saveGroups').addEventListener('click', async () => {
     setTab('channels');
   } catch (e) { toast('Couldn’t save: ' + e.message); updateManage(); }
   btn.textContent = 'Save groups';
+});
+$('#refreshGuide').addEventListener('click', async () => {
+  const btn = $('#refreshGuide');
+  btn.disabled = true;
+  try { const r = await send(`/api/p/${S.pid}/guide-refresh`, {}, 'POST'); toast(r.already ? 'The guide is already being downloaded' : 'Downloading the guide. Give it a minute or two.'); } catch (e) { toast('Couldn’t refresh the guide: ' + e.message); }
+  btn.disabled = false;
 });
 $('#refreshCatalog').addEventListener('click', async () => {
   const btn = $('#refreshCatalog');

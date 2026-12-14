@@ -17,6 +17,8 @@ Added
 - **Streaming links.** An admin can make an address for one channel that needs no sign-in (a channel's guide sheet, Copy
   streaming link), for a program such as ErsatzTV that can't sign in. It opens that one channel and nothing else, works only
   from the home network unless you allow outside use, and can be removed under Admin settings, Security.
+- **Refresh guide** next to Refresh channel list (web Manage, and the TV's settings menu): downloads a provider's program
+  guide again now instead of waiting for the refresh interval. If the download fails, the guide you had is kept.
 
 Changed
 - Guide titles that only repeat the channel's own name (common on 24/7 channels) now show the channel's trimmed name.
