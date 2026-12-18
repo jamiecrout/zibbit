@@ -26,6 +26,9 @@ Changed
 - Guide titles that only repeat the channel's own name (common on 24/7 channels) now show the channel's trimmed name.
 - The rewind buffer for HLS channels is now built in the server instead of through ffmpeg. Playback starts as soon as the first
   segment is saved, and a provider outage no longer ends the buffer: it waits and carries on when the provider is back.
+- When a source is down or restarting as a channel is opened (a 502 or a refused connection), the channel now answers "not
+  answering yet" and builds its rewind buffer on the next try. Before, it was switched to direct playback for ten minutes, which
+  cannot work for a source that only sends raw TS (ErsatzTV), so the channel stayed broken after the source came back.
 
 ## [3.0.1] - 2026-11-13
 

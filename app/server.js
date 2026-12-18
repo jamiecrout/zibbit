@@ -1091,8 +1091,9 @@ async function maxConnections(p) {
 }
 
 const limitNoted = new Map();
-const rewindBad = new Map(); // "provider-channel" -> when buffering it failed; direct playback is used for 10 minutes
-setInterval(() => { const now = Date.now(); for (const [k, at] of rewindBad) if (now - at > 600000) rewindBad.delete(k); }, 60000).unref();
+const rewindBad = new Map(); // "provider-channel" -> when direct playback stops being used (10 minutes after buffering it failed)
+const rewindIsBad = (k) => { const until = rewindBad.get(k); if (until === undefined) return false; if (Date.now() > until) { rewindBad.delete(k); return false; } return true; };
+setInterval(() => { for (const k of [...rewindBad.keys()]) rewindIsBad(k); }, 60000).unref();
 /* A provider behind a balancer lists the same segment from different servers on different reloads: the same file name, but another host and path.
  * The player must see one address for it every time (or hls.js reports "media sequence mismatch" and stops), so a segment is named to the player by
  * its provider, channel and file name only. Where it really lives is remembered here, newest listing first, and looked up when the player asks for it:
@@ -3005,11 +3006,11 @@ async function route(req, res) {
     /* rewind: the channel goes through the server's buffer (one ffmpeg per channel, shared by everyone watching it), unless that has just failed here */
     const rwSec = rewindMine(stateFor(user)) * 60;
     const rwKey = `${p.id}-${m[2]}`;
-    if (rwSec > 0 && !rewindBad.has(rwKey) && transcode.flaky(rwKey)) { // its buffer keeps ending within seconds: stop restarting it (each restart is another connection to the provider)
-      rewindBad.set(rwKey, Date.now());
+    if (rwSec > 0 && !rewindIsBad(rwKey) && transcode.flaky(rwKey)) { // its buffer keeps ending within seconds: stop restarting it (each restart is another connection to the provider)
+      rewindBad.set(rwKey, Date.now() + 600000);
       console.log(`[zibbit] ${p.name}: channel ${m[2]}'s source keeps ending by itself within seconds, so it is not buffered for rewind; playing it directly`);
     }
-    const useRewind = rwSec > 0 && m[3] === 'm3u8' && !isLocalHls(p.type) && !rewindBad.has(rwKey) && await transcode.available();
+    const useRewind = rwSec > 0 && m[3] === 'm3u8' && !isLocalHls(p.type) && !rewindIsBad(rwKey) && await transcode.available();
     let rwTarget = liveTarget;
     if (useRewind && p.type !== 'm3u' && p.format === 'ts') rwTarget = `${p.url}/live/${encodeURIComponent(p.username)}/${encodeURIComponent(p.password)}/${m[2]}.ts`; // a source set to TS is asked for TS
     const fixAudio = !isLocalHls(p.type) && m[3] === 'm3u8' && !(useRewind && p.format === 'ts') && await needsAudioFix(p, m[2], liveTarget);
@@ -3042,8 +3043,13 @@ async function route(req, res) {
         job = await transcode.open(key, input, { p: p.id, s: m[2], videoCodec: vcodec, keepSec: rwSec > 0 ? REWIND_MAX * 60 : 0, audioCopy: useRewind && !fixAudio, reconnect: useRewind, capture: useRewind && !fixAudio && p.type !== 'tablo' && /\.m3u8(\?|$)/i.test(rwTarget), onEnd: tabloToken ? () => tablo.endSession(p, tabloToken) : undefined });
       }
       catch (e) {
+        if (useRewind && !fixAudio && /Bad Gateway|\b502\b|Connection refused|timed out|No route|Network is unreachable/i.test(String(e.detail || '') + ' ' + String(e.message || ''))) {
+          /* the source itself is down or restarting (not a tuner limit): playing it directly cannot work either, and a flag lasting minutes would keep this channel off its buffer long after the source is back. Say so, and try the buffer again on the next request. */
+          console.log(`[zibbit] ${p.name}: channel ${m[2]}: its source is not answering (${String(e.message || '').slice(0, 80).replace(/https?:\/\/\S+/g, '…')}); the buffer is tried again on the next request`);
+          return json(res, 503, { error: 'The source is not answering yet.' });
+        }
         if (useRewind && !fixAudio) { // the buffer could not start: this channel plays directly, as it always did, and is not tried again for a while
-          rewindBad.set(rwKey, Date.now());
+          rewindBad.set(rwKey, Date.now() + 600000);
           console.log(`[zibbit] ${p.name}: channel ${m[2]} could not be buffered for rewind (${String(e.message || '').slice(0, 80).replace(/https?:\/\/\S+/g, '…')}); playing it directly${e.detail ? ' | ffmpeg said: ' + String(e.detail).replace(/https?:\/\/\S+/g, '…').replace(/\s+/g, ' ').slice(-300) : ''}`);
           return pipeUpstream(req, res, liveTarget, { p: p.id, s: m[2], c: cid, u: uname, lt: link ? lt : undefined });
         }

@@ -125,6 +125,7 @@ function mock() {
     if (u.pathname === '/live/u1/p1/srvB/seg100.ts') { res.writeHead(404); return res.end('not yet'); }
     if (/^\/live\/u1\/p1\/srv[AB]\/seg10[01]\.ts$/.test(u.pathname)) { res.writeHead(200, { 'Content-Type': 'video/mp2t' }); return res.end('VIDEO'); }
     if (u.pathname === '/secret.txt') { res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('TOP SECRET'); }
+    if (u.pathname === '/live/u1/p1/9020.ts') { srv.flapPulls = (srv.flapPulls || 0) + 1; if (srv.flapPulls === 1) { res.writeHead(502); return res.end('bad gateway'); } u.pathname = '/live/u1/p1/9001.ts'; } // a source that is restarting (502), then back
     if (u.pathname === '/live/u1/p1/9001.ts') { // a raw MPEG-TS live stream (H.264 + AAC), the way a "ts" provider sends it
       srv.rewindPulls = (srv.rewindPulls || 0) + 1;
       const ff = require('child_process').spawn('ffmpeg', ['-v', 'quiet', '-re', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-c:a', 'aac', '-f', 'mpegts', 'pipe:1'], { stdio: ['ignore', 'pipe', 'ignore'] });
@@ -544,6 +545,13 @@ async function main() {
       if (seg) { const sr = await A('GET', '/live/rewind-tv/' + seg[0]); ok(sr.status === 200, 'its video segments are served'); }
       const r2 = await A('GET', '/live/rewind-tv/9001.m3u8?cid=rw2');
       ok(r2.status === 200 && prov.rewindPulls === 1, 'a second viewer of the channel shares the buffer: the provider is pulled once');
+      { /* a source that is restarting: no direct playback and no ten-minute flag, the buffer is tried again on the next request */
+        r = await A('GET', '/live/rewind-tv/9020.m3u8?cid=fl1');
+        ok(r.status === 503 && !/#EXTM3U/.test(r.t || ''), 'a source that answers 502 gives a retry-later answer, not a raw stream played directly');
+        r = await A('GET', '/live/rewind-tv/9020.m3u8?cid=fl1');
+        ok(r.status === 200 && /#EXTM3U/.test(r.t || ''), 'and the next request builds the buffer as soon as the source is back');
+        await A('POST', '/api/stop', { p: 'rewind-tv', s: '9020' });
+      }
       { /* recording: a copy of the buffer that keeps growing, turned into an MP4 when stopped, visible only to the profile that made it */
         await sleep(5000); // let the buffer fill a little
         r = await A('POST', '/api/recordings', { p: 'rewind-tv', s: '9001', back: 4, title: 'Test show' });
