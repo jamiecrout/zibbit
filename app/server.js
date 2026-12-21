@@ -797,6 +797,11 @@ const xmltvTime = (t) => {
   if (m[7]) v -= (m[7][0] === '-' ? -1 : 1) * (+m[7].slice(1, 3) * 3600 + +m[7].slice(3, 5) * 60);
   return v;
 };
+/* Second try, only for providers listed in the "epgCleanNames" setting (default: Dream4k) and only for a channel the exact name did not match:
+ * the decoration is taken off both sides (symbols and emoji such as ❄ ✪, superscript and small-capital letters such as ᴴᴰ), nothing else.
+ * Words, country prefixes ("DE:", "US-S|") and tags stay, so "DE: THE OFFICE ᴿᴬᵂ" still is not "THE OFFICE". It only counts when exactly one guide channel has the cleaned name. */
+const cleanNamesOn = (p) => { const l = Array.isArray(FILE_SETTINGS.epgCleanNames) ? FILE_SETTINGS.epgCleanNames : ['dream4k']; const a = String(p.id).toLowerCase(), b = String(p.name || '').toLowerCase(); return l.some((x) => { x = String(x).toLowerCase(); return x === a || x === b; }); };
+const cleanName = (n) => String(n == null ? '' : n).replace(/[\p{So}\p{Sk}\p{Lm}\p{Cf}\uFE0E\uFE0F\u00B2\u00B3\u00B9\u2070-\u209F]/gu, '').replace(/\s+/g, ' ').trim();
 const guideName = (n) => String(n == null ? '' : n); // the name exactly as written, nothing folded or stripped: "DE: THE OFFICE ᴿᴬᵂ" is not "THE OFFICE", and "Zeta" is not "ZETA"
 // US station call signs (WLS, WGBA, KERA): a last-resort way to line a local channel up with a guide id such as wlsdt.us
 const callSigns = (n) => { const out = []; const re = /(?:^|[^A-Z0-9])([WK][A-Z]{2,3})(?:-?(?:TV|DT\d?|HD))?(?![A-Z0-9])/g, u = String(n || '').normalize('NFKC').toUpperCase(); let m; while ((m = re.exec(u))) out.push(m[1].toLowerCase()); return out; };
@@ -840,9 +845,10 @@ async function readGuideSource(url, want, nameIdx, callIdx) {
         const id = xmlText(attr(head, 'id')).toLowerCase();
         const names = [...el.matchAll(/<display-name[^>]*>([\s\S]*?)<\/display-name>/g)].map((x) => xmlText(x[1]));
         for (const n of names) { const k = guideName(n); if (k && !nameIdx.has(k)) nameIdx.set(k, id); }
+        if (want.cleanIdx) for (const n of names) { const k = cleanName(n); if (k) { const a = want.cleanIdx.get(k); if (a) { if (!a.includes(id)) a.push(id); } else want.cleanIdx.set(k, [id]); } }
         const cb = guideCall(id);
         if (cb) { const a = callIdx.get(cb); if (a) { if (!a.includes(id)) a.push(id); } else callIdx.set(cb, [id]); }
-        if (want.ids.has(id) || (cb && want.calls.has(cb)) || (EPG_NAME_MATCH && names.some((n) => want.names.has(guideName(n))))) wantedXml.add(id);
+        if (want.ids.has(id) || (cb && want.calls.has(cb)) || (EPG_NAME_MATCH && names.some((n) => want.names.has(guideName(n)))) || (want.cleans && names.some((n) => want.cleans.has(cleanName(n))))) wantedXml.add(id);
       } else {
         sawProg = true;
         const id = xmlText(attr(head, 'channel')).toLowerCase();
@@ -915,8 +921,9 @@ async function loadGuide(p, urls) {
   let cat = await getCatalog(p);
   if (cat.channels.length && (!('e' in cat.channels[0]) || ((p.type === 'tablo' || p.type === 'hdhr') && !cat.channels[0].e))) cat = await refreshCatalog(p); // a list saved before guide ids were kept
   const wanted = wantedStreams(p, cat);
-  const want = { ids: new Set(), names: new Set(), calls: new Set() };
-  for (const s of wanted) { const ch = cat.byId.get(s); if (ch.e) want.ids.add(ch.e.toLowerCase()); const k = guideName(ch.n); if (k) want.names.add(k); for (const c of callSigns(ch.n)) want.calls.add(c); }
+  const cleanOn = cleanNamesOn(p);
+  const want = { ids: new Set(), names: new Set(), calls: new Set(), cleans: cleanOn ? new Set() : null, cleanIdx: cleanOn ? new Map() : null };
+  for (const s of wanted) { const ch = cat.byId.get(s); if (ch.e) want.ids.add(ch.e.toLowerCase()); const k = guideName(ch.n); if (k) want.names.add(k); if (cleanOn) { const c = cleanName(ch.n); if (c) want.cleans.add(c); } for (const c of callSigns(ch.n)) want.calls.add(c); }
   const map = readJson(path.join(CONFIG_DIR, 'epgmap.json'))[p.id] || {};
   for (const v of Object.values(map)) want.ids.add(String(v).toLowerCase());
   const nameIdx = new Map(), callIdx = new Map(), lists = [], sources = [];
@@ -931,7 +938,7 @@ async function loadGuide(p, urls) {
       sources.push({ ok: false, error: String((e && e.message) || e).replace(/https?:\/\/\S+/g, '').slice(0, 60) || 'failed' });
     }
   }
-  return { at: Date.now(), urlsKey: crypto.createHash('sha1').update(urls.join('|')).digest('hex'), sources, lists, nameIdx, callIdx, wanted, map };
+  return { at: Date.now(), urlsKey: crypto.createHash('sha1').update(urls.join('|')).digest('hex'), sources, lists, nameIdx, callIdx, cleanIdx: want.cleanIdx, wanted, map };
 }
 
 function resolveXmlHow(g, ch) {
@@ -940,6 +947,7 @@ function resolveXmlHow(g, ch) {
   if (o && has(String(o).toLowerCase())) return [String(o).toLowerCase(), 'link'];
   if (ch.e && has(ch.e.toLowerCase())) return [ch.e.toLowerCase(), 'provider'];
   if (EPG_NAME_MATCH) { const x = g.nameIdx.get(guideName(ch.n)); if (has(x)) return [x, 'name']; }
+  if (g.cleanIdx && g.cleanIdx.size) { const ids = g.cleanIdx.get(cleanName(ch.n)); if (ids && ids.length === 1 && has(ids[0])) return [ids[0], 'cleaned']; }
   if (g.callIdx) for (const c of callSigns(ch.n)) { // local station: prefer the plain id (wls.us) over digital variants
     const ids = g.callIdx.get(c);
     if (ids) { const pick = ids.slice().sort((a, b) => (a === c + '.us' ? -1 : b === c + '.us' ? 1 : a.length - b.length)).find(has); if (pick) return [pick, 'callsign']; }
@@ -971,8 +979,8 @@ function startGuide(p, g, urls) {
   console.log(`[zibbit] guide ${p.name}: loading ${urls.length} source${urls.length === 1 ? '' : 's'}…`);
   loadGuide(p, urls).then((n) => {
     if (n.sources.some((x) => x.ok) || !g.lists) {
-      Object.assign(g, { at: n.at, urlsKey: n.urlsKey, lists: n.lists, nameIdx: n.nameIdx, callIdx: n.callIdx, wanted: n.wanted, map: n.map, resolved: new Map() });
-      fs.writeFile(guideFile(p.id), JSON.stringify({ v: 2, at: n.at, urlsKey: n.urlsKey, wanted: [...n.wanted], map: n.map, nameIdx: [...n.nameIdx], callIdx: [...n.callIdx], lists: n.lists.map((m) => [...m]) }), () => {});
+      Object.assign(g, { at: n.at, urlsKey: n.urlsKey, lists: n.lists, nameIdx: n.nameIdx, callIdx: n.callIdx, cleanIdx: n.cleanIdx || null, wanted: n.wanted, map: n.map, resolved: new Map() });
+      fs.writeFile(guideFile(p.id), JSON.stringify({ v: 2, at: n.at, urlsKey: n.urlsKey, wanted: [...n.wanted], map: n.map, nameIdx: [...n.nameIdx], callIdx: [...n.callIdx], cleanIdx: n.cleanIdx ? [...n.cleanIdx] : [], lists: n.lists.map((m) => [...m]) }), () => {});
     }
     g.sources = n.sources;
     const cat = catalogs.get(p.id);
@@ -980,15 +988,17 @@ function startGuide(p, g, urls) {
     if (cat && g.lists) for (const s of g.wanted) if (resolveXml(g, cat.byId.get(s))) matched++;
     console.log(`[zibbit] guide ${p.name}: ${n.sources.filter((x) => x.ok).length}/${n.sources.length} sources read, ${matched} of ${n.wanted.size} channels matched`);
     if (cat && g.lists) { // diagnostic: how the channels were matched, and what each source gave
-      const by = { link: 0, provider: 0, name: 0, callsign: 0 }; let withId = 0; const miss = [];
+      const by = { link: 0, provider: 0, name: 0, cleaned: 0, callsign: 0 }; let withId = 0; const miss = [], pairs = [];
       for (const s of g.wanted) {
         const ch = cat.byId.get(s); if (!ch) continue;
         if (ch.e) withId++;
-        const how = resolveXmlHow(g, ch)[1];
+        const [gx, how] = resolveXmlHow(g, ch);
+        if (how === 'cleaned' && pairs.length < 8) pairs.push(`${String(ch.n).slice(0, 30)} -> ${gx}`);
         if (how) by[how]++; else if (miss.length < 8) miss.push(`${String(ch.n).slice(0, 28)} [id ${ch.e || 'none'}]`);
       }
-      console.log(`[zibbit] guide ${p.name}: ${withId} of ${n.wanted.size} channels carry a guide id from the provider; matched by saved link ${by.link}, provider id ${by.provider}, exact name ${by.name}, call sign ${by.callsign}`);
+      console.log(`[zibbit] guide ${p.name}: ${withId} of ${n.wanted.size} channels carry a guide id from the provider; matched by saved link ${by.link}, provider id ${by.provider}, exact name ${by.name}, name without decoration ${by.cleaned}, call sign ${by.callsign}`);
       console.log(`[zibbit] guide ${p.name}: sources: ${n.sources.map((x, i) => `#${i + 1} ` + (x.ok ? `${x.channels} channels, ${x.programmes} listings kept, ${x.seconds}s` : `FAILED (${x.error})`)).join('; ')}`);
+      if (pairs.length) console.log(`[zibbit] guide ${p.name}: matched without decoration, for checking: ${pairs.join('; ')}`);
       if (miss.length) console.log(`[zibbit] guide ${p.name}: some with no match: ${miss.join('; ')}`);
     }
   }).catch((e) => console.log(`[zibbit] guide ${p.name}: failed (${String((e && e.message) || e).replace(/https?:\/\/\S+/g, '').slice(0, 60)})`))
@@ -1004,7 +1014,7 @@ function ensureGuide(p) {
     try { // a guide saved by an earlier run, so a restart does not download everything again
       const d = JSON.parse(fs.readFileSync(guideFile(p.id), 'utf8'));
       if (d && d.v === 2 && d.urlsKey === crypto.createHash('sha1').update(urls.join('|')).digest('hex') && Array.isArray(d.lists)) {
-        Object.assign(g, { at: d.at, urlsKey: d.urlsKey, lists: d.lists.map((m) => new Map(m)), nameIdx: new Map(d.nameIdx), callIdx: new Map(d.callIdx || []), wanted: new Set(d.wanted), map: readJson(path.join(CONFIG_DIR, 'epgmap.json'))[p.id] || {}, sources: [{ ok: true, cached: true }] });
+        Object.assign(g, { at: d.at, urlsKey: d.urlsKey, lists: d.lists.map((m) => new Map(m)), nameIdx: new Map(d.nameIdx), callIdx: new Map(d.callIdx || []), cleanIdx: (d.cleanIdx && d.cleanIdx.length) ? new Map(d.cleanIdx) : null, wanted: new Set(d.wanted), map: readJson(path.join(CONFIG_DIR, 'epgmap.json'))[p.id] || {}, sources: [{ ok: true, cached: true }] });
         console.log(`[zibbit] guide ${p.name}: using the saved listings from ${new Date(d.at).toISOString()} (${d.wanted.length} channels)`);
       }
     } catch { /* nothing saved yet */ }
