@@ -988,17 +988,22 @@ function startGuide(p, g, urls) {
     if (cat && g.lists) for (const s of g.wanted) if (resolveXml(g, cat.byId.get(s))) matched++;
     console.log(`[zibbit] guide ${p.name}: ${n.sources.filter((x) => x.ok).length}/${n.sources.length} sources read, ${matched} of ${n.wanted.size} channels matched`);
     if (cat && g.lists) { // diagnostic: how the channels were matched, and what each source gave
-      const by = { link: 0, provider: 0, name: 0, cleaned: 0, callsign: 0 }; let withId = 0; const miss = [], pairs = [];
+      const by = { link: 0, provider: 0, name: 0, cleaned: 0, callsign: 0 }; let withId = 0; const miss = [], pairs = [], inFile = []; let inFileN = 0;
       for (const s of g.wanted) {
         const ch = cat.byId.get(s); if (!ch) continue;
         if (ch.e) withId++;
         const [gx, how] = resolveXmlHow(g, ch);
         if (how === 'cleaned' && pairs.length < 8) pairs.push(`${String(ch.n).slice(0, 30)} -> ${gx}`);
-        if (how) by[how]++; else if (miss.length < 8) miss.push(`${String(ch.n).slice(0, 28)} [id ${ch.e || 'none'}]`);
+        if (how) by[how]++; else {
+          const nx = g.nameIdx.get(guideName(ch.n)); // the exact name is in the guide, yet nothing matched: say which entry it points to and how many listings each source kept for it
+          if (nx) { inFileN++; if (inFile.length < 8) inFile.push(`${String(ch.n).slice(0, 24)} -> ${nx} (listings kept per source: ${g.lists.map((m) => (m.get(nx) || []).length).join(', ')})`); }
+        }
+        if (!how && miss.length < 8) miss.push(`${String(ch.n).slice(0, 28)} [id ${ch.e || 'none'}]`);
       }
       console.log(`[zibbit] guide ${p.name}: ${withId} of ${n.wanted.size} channels carry a guide id from the provider; matched by saved link ${by.link}, provider id ${by.provider}, exact name ${by.name}, name without decoration ${by.cleaned}, call sign ${by.callsign}`);
       console.log(`[zibbit] guide ${p.name}: sources: ${n.sources.map((x, i) => `#${i + 1} ` + (x.ok ? `${x.channels} channels, ${x.programmes} listings kept, ${x.seconds}s` : `FAILED (${x.error})`)).join('; ')}`);
       if (pairs.length) console.log(`[zibbit] guide ${p.name}: matched without decoration, for checking: ${pairs.join('; ')}`);
+      if (inFileN) console.log(`[zibbit] guide ${p.name}: ${inFileN} channels have their exact name in the guide but no listings were found for the entry it points to, e.g. ${inFile.join('; ')}`);
       if (miss.length) console.log(`[zibbit] guide ${p.name}: some with no match: ${miss.join('; ')}`);
     }
   }).catch((e) => console.log(`[zibbit] guide ${p.name}: failed (${String((e && e.message) || e).replace(/https?:\/\/\S+/g, '').slice(0, 60)})`))
