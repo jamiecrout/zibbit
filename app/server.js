@@ -797,9 +797,7 @@ const xmltvTime = (t) => {
   if (m[7]) v -= (m[7][0] === '-' ? -1 : 1) * (+m[7].slice(1, 3) * 3600 + +m[7].slice(3, 5) * 60);
   return v;
 };
-const guideName = (n) => String(n || '').normalize('NFKC').toLowerCase()
-  .replace(/^\s*(\[[^\]]{1,12}\]|\([^)]{1,12}\)|\|[^|]{1,10}\||[^\s:|]{1,8}\s?[:|])\s*/, '')
-  .replace(/\b(hd|fhd|uhd|sd|4k|raw|hevc|60fps|50fps)\b/g, '').replace(/[^a-z0-9]+/g, '');
+const guideName = (n) => String(n == null ? '' : n); // the name exactly as written, nothing folded or stripped: "DE: THE OFFICE ᴿᴬᵂ" is not "THE OFFICE", and "Zeta" is not "ZETA"
 // US station call signs (WLS, WGBA, KERA): a last-resort way to line a local channel up with a guide id such as wlsdt.us
 const callSigns = (n) => { const out = []; const re = /(?:^|[^A-Z0-9])([WK][A-Z]{2,3})(?:-?(?:TV|DT\d?|HD))?(?![A-Z0-9])/g, u = String(n || '').normalize('NFKC').toUpperCase(); let m; while ((m = re.exec(u))) out.push(m[1].toLowerCase()); return out; };
 const guideCall = (id) => { const m = /^([wk][a-z]{2,3})(?:dt\d?|tv|hd|lp|cd)?\.us$/.exec(id); return m ? m[1] : ''; };

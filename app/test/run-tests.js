@@ -20,7 +20,7 @@ function mock() {
       const a = u.searchParams.get('action');
       if (!a) return j({ user_info: { auth: 1, status: 'Active', exp_date: '1893456000', max_connections: '2', active_cons: '0' } });
       if (a === 'get_live_categories') return j([{ category_id: '1', category_name: 'News' }, { category_id: '2', category_name: 'Sports' }]);
-      if (a === 'get_live_streams') return j([{ stream_id: 101, name: 'US: Alpha News', category_id: '1', epg_channel_id: 'alpha.us', stream_icon: '' }, { stream_id: 102, name: 'Beta Sports', category_id: '2', epg_channel_id: '', stream_icon: '' }]);
+      if (a === 'get_live_streams') return j([{ stream_id: 101, name: 'US: Alpha News', category_id: '1', epg_channel_id: 'alpha.us', stream_icon: '' }, { stream_id: 102, name: 'Beta Sports', category_id: '2', epg_channel_id: '', stream_icon: '' }, { stream_id: 103, name: 'Zeta', category_id: '2', epg_channel_id: '', stream_icon: '' }, { stream_id: 105, name: 'ZETA', category_id: '2', epg_channel_id: '', stream_icon: '' }, { stream_id: 104, name: 'DE: Zeta ᴿᴬᵂ', category_id: '2', epg_channel_id: '', stream_icon: '' }]);
       if (a === 'get_vod_categories') return j([{ category_id: '10', category_name: '𝗔𝗖𝗧𝗜𝗢𝗡 ★ 4K' }, { category_id: '11', category_name: 'Comedy' }]);
       if (a === 'get_vod_streams') return j([{ stream_id: 501, name: 'EN - Big Heist (2019)', category_id: '10', container_extension: 'mkv', rating_5based: 4.2, added: '200', stream_icon: 'http://x/a.jpg' }, { stream_id: 502, name: 'Funny Day', category_id: '11', container_extension: 'mp4', rating_5based: 3, added: '300', stream_icon: '' }, { stream_id: 503, name: 'Big Laughs', category_id: '11', container_extension: 'mp4', rating_5based: 5, added: '100' }]);
       if (a === 'get_vod_info') return j({ info: { plot: 'A heist.', duration_secs: 7200, rating_5based: 4.2, releasedate: '2019-05-01', video: { codec_name: 'h264' } }, movie_data: { name: 'Big Heist', container_extension: 'mkv' } });
@@ -371,7 +371,7 @@ async function main() {
     r = await A('GET', '/api/providers');
     ok(r.j.providers.length === 3 && r.j.providers.some((p) => p.type === 'm3u'), 'users see all providers');
     r = await A('GET', '/api/p/alpha-tv/bootstrap');
-    ok(r.status === 200 && r.j.total === 2 && r.j.categories.length === 2, 'Xtream catalog loads');
+    ok(r.status === 200 && r.j.total === 5 && r.j.categories.length === 2, 'Xtream catalog loads');
     r = await A('GET', '/api/p/movie-list/bootstrap');
     ok(r.status === 200 && r.j.total === 3, 'M3U catalog loads (3 channels)');
     ok(r.j.categories.some((c) => c.name === 'Movies' && c.count === 2) && r.j.categories.some((c) => c.name === 'Uncategorized'), 'M3U groups come from group-title');
@@ -631,6 +631,12 @@ async function main() {
     for (let i = 0; i < 40; i++) { await A('GET', '/api/p/alpha-tv/epg-status'); r = await A('GET', '/api/p/alpha-tv/epg-status'); if (r.j.loadedAt) break; await sleep(150); }
     r = await A('GET', '/api/p/alpha-tv/epg-link?s=102');
     ok(r.status === 200 && r.j.guide === '' && r.j.how === '', 'a channel with no match reports no guide');
+    r = await A('GET', '/api/p/alpha-tv/epg-link?s=103');
+    ok(r.status === 200 && r.j.guide === 'zeta.us' && r.j.how === 'name', 'a channel whose name is exactly the guide channel’s name is matched by name');
+    r = await A('GET', '/api/p/alpha-tv/epg-link?s=105');
+    ok(r.status === 200 && r.j.guide === '' && r.j.how === '', 'a name that differs only in capital letters is not matched');
+    r = await A('GET', '/api/p/alpha-tv/epg-link?s=104');
+    ok(r.status === 200 && r.j.guide === '' && r.j.how === '', 'a name with a country tag and quality mark is not matched to the plain name');
     r = await A('POST', '/api/p/alpha-tv/epg-link', { s: '102', from: '101' });
     ok(r.status === 200 && r.j.guide === 'alpha.us' && r.j.how === 'link' && r.j.now === 'Alpha Now', 'copying another channel’s guide takes effect at once');
     r = await A('GET', '/api/p/alpha-tv/epg-grid?ids=102');

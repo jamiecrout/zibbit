@@ -67,7 +67,7 @@ else.
 | `stripSuperscripts` | Remove superscript and subscript characters from channel names. | off |
 | `epg` | `{ "<provider id>": ["guide address", ...] }` | none |
 | `epgRefreshHours` | How often guides refresh. | 12 |
-| `epgNameMatch` | Match guide data by cleaned-up channel name when there is no guide id. | on |
+| `epgNameMatch` | Match guide data by the channel's name, as the provider gives it, when there is no guide id. | on |
 | `trustIpHeader` | Header your reverse proxy sets to the real visitor address. | none |
 | `lockUserFails` | Wrong passwords per person and address before lockout. | 5 |
 | `lockIpFails` | Wrong passwords from one address in total before lockout. | 20 |
@@ -133,8 +133,9 @@ right now. Matching goes in this order:
 
 1. A saved override in `epgmap.json`.
 2. The provider's own guide id for the channel (`epg_channel_id` or `tvg-id`).
-3. The cleaned-up channel name, when `epgNameMatch` is on. When several guide channels share a name, the one
-   listed first in the file wins, which can pick the wrong country. Use an override for those.
+3. The channel name exactly as the provider gives it, when `epgNameMatch` is on (an exact match: capital letters, spaces, a
+   country tag such as `DE:` and a mark such as `RAW` all count). When several guide channels
+   share a name, the one listed first in the file wins. Use an override for those.
 4. Local-station call signs (for example `WLBT`), preferring the plain `.us` id.
 
 If nothing is on right now in the XMLTV data, an Xtream provider's own guide answers instead. Only channels
