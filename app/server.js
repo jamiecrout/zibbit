@@ -979,6 +979,18 @@ function startGuide(p, g, urls) {
     let matched = 0;
     if (cat && g.lists) for (const s of g.wanted) if (resolveXml(g, cat.byId.get(s))) matched++;
     console.log(`[zibbit] guide ${p.name}: ${n.sources.filter((x) => x.ok).length}/${n.sources.length} sources read, ${matched} of ${n.wanted.size} channels matched`);
+    if (cat && g.lists) { // diagnostic: how the channels were matched, and what each source gave
+      const by = { link: 0, provider: 0, name: 0, callsign: 0 }; let withId = 0; const miss = [];
+      for (const s of g.wanted) {
+        const ch = cat.byId.get(s); if (!ch) continue;
+        if (ch.e) withId++;
+        const how = resolveXmlHow(g, ch)[1];
+        if (how) by[how]++; else if (miss.length < 8) miss.push(`${String(ch.n).slice(0, 28)} [id ${ch.e || 'none'}]`);
+      }
+      console.log(`[zibbit] guide ${p.name}: ${withId} of ${n.wanted.size} channels carry a guide id from the provider; matched by saved link ${by.link}, provider id ${by.provider}, exact name ${by.name}, call sign ${by.callsign}`);
+      console.log(`[zibbit] guide ${p.name}: sources: ${n.sources.map((x, i) => `#${i + 1} ` + (x.ok ? `${x.channels} channels, ${x.programmes} listings kept, ${x.seconds}s` : `FAILED (${x.error})`)).join('; ')}`);
+      if (miss.length) console.log(`[zibbit] guide ${p.name}: some with no match: ${miss.join('; ')}`);
+    }
   }).catch((e) => console.log(`[zibbit] guide ${p.name}: failed (${String((e && e.message) || e).replace(/https?:\/\/\S+/g, '').slice(0, 60)})`))
     .finally(() => { g.loading = false; });
 }
