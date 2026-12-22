@@ -798,15 +798,17 @@ const xmltvTime = (t) => {
   return v;
 };
 /* Second try, only for providers listed in the "epgCleanNames" setting (default: Dream4k) and only for a channel the exact name did not match.
- * Both names lose their decoration (symbols and emoji such as ❄ ✪, superscript and small-capital letters such as ᴴᴰ) and trailing quality or source tags
- * (FHD, HD, UHD, SD, 4K, (S)), and are compared without regard to case. Words, country prefixes ("DE:", "US-S|", "|US|") and tags such as RAW or 24/7 stay,
- * so "DE: THE OFFICE ᴿᴬᵂ" still is not "THE OFFICE". When several guide channels share the cleaned name, the one that ends in .us is taken if it is the only one; otherwise none. */
+ * Both names lose their decoration (symbols and emoji such as ❄ ✪, superscript and small-capital letters such as ᴴᴰ), a leading prefix ("|US|", "US-S|", "BE|", "24/7:", "DE:")
+ * and trailing quality or source tags (FHD, HD, UHD, SD, 4K, (S)), and are compared without regard to case.
+ * When several guide channels share the cleaned name: the one whose id ends in the country the prefix names, else in .us, if exactly one does; otherwise none. */
 const cleanNamesOn = (p) => { const l = Array.isArray(FILE_SETTINGS.epgCleanNames) ? FILE_SETTINGS.epgCleanNames : ['dream4k']; const a = String(p.id).toLowerCase(), b = String(p.name || '').toLowerCase(); return l.some((x) => { x = String(x).toLowerCase(); return x === a || x === b; }); };
-const cleanName = (n) => {
-  let t = String(n == null ? '' : n).replace(/[\p{So}\p{Sk}\p{Lm}\p{Cf}\uFE0E\uFE0F\u00B2\u00B3\u00B9\u2070-\u209F]/gu, '').replace(/\s+/g, ' ').trim();
+const cleanParts = (n) => {
+  let t = String(n == null ? '' : n).replace(/[\p{So}\p{Sk}\p{Lm}\p{Cf}\uFE0E\uFE0F\u00B2\u00B3\u00B9\u2070-\u209F]/gu, '').replace(/\s+/g, ' ').trim(), cc = '', m;
+  if ((m = /^\|\s*([^|]{1,12}?)\s*\|\s*/.exec(t)) || (m = /^([A-Za-z]{2,3})(?:-[A-Za-z0-9]{1,3})?\s*\|\s*/.exec(t)) || (m = /^(24\/7|[A-Za-z]{2})\s*:\s*/.exec(t))) { t = t.slice(m[0].length); if (/^[A-Za-z]{2,3}$/.test(m[1])) cc = m[1].toLowerCase(); }
   for (;;) { const u = t.replace(/\s*(?:\(S\)|\[S\]|FHD|UHD|HD|SD|4K)$/i, '').trim(); if (u === t) break; t = u; }
-  return t.toLowerCase();
+  return { k: t.toLowerCase(), cc };
 };
+const cleanName = (n) => cleanParts(n).k;
 const guideName = (n) => String(n == null ? '' : n); // the name exactly as written, nothing folded or stripped: "DE: THE OFFICE ᴿᴬᵂ" is not "THE OFFICE", and "Zeta" is not "ZETA"
 // US station call signs (WLS, WGBA, KERA): a last-resort way to line a local channel up with a guide id such as wlsdt.us
 const callSigns = (n) => { const out = []; const re = /(?:^|[^A-Z0-9])([WK][A-Z]{2,3})(?:-?(?:TV|DT\d?|HD))?(?![A-Z0-9])/g, u = String(n || '').normalize('NFKC').toUpperCase(); let m; while ((m = re.exec(u))) out.push(m[1].toLowerCase()); return out; };
@@ -953,8 +955,9 @@ function resolveXmlHow(g, ch) {
   if (ch.e && has(ch.e.toLowerCase())) return [ch.e.toLowerCase(), 'provider'];
   if (EPG_NAME_MATCH) { const x = g.nameIdx.get(guideName(ch.n)); if (has(x)) return [x, 'name']; }
   if (g.cleanIdx && g.cleanIdx.size) {
-    const ids = (g.cleanIdx.get(cleanName(ch.n)) || []).filter(has), us = ids.filter((x) => /\.us$/.test(x));
-    const pick = ids.length === 1 ? ids[0] : us.length === 1 ? us[0] : '';
+    const cp = cleanParts(ch.n), ids = (g.cleanIdx.get(cp.k) || []).filter(has);
+    let pick = ids.length === 1 ? ids[0] : '';
+    for (const sfx of pick ? [] : [cp.cc, 'us']) { if (!sfx) continue; const m = ids.filter((x) => x.endsWith('.' + sfx)); if (m.length === 1) { pick = m[0]; break; } }
     if (pick) return [pick, 'cleaned'];
   }
   if (g.callIdx) for (const c of callSigns(ch.n)) { // local station: prefer the plain id (wls.us) over digital variants
