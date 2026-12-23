@@ -967,7 +967,8 @@ function resolveXmlHow(g, ch) {
       if (m.length === 1) { pick = m[0]; break; }
       if (m.length > 1) { // several guide channels for one brand: the feed the name asks for (no East/West word means East), then the one with the most listings
         const n = (x) => g.lists.reduce((a, l) => a + (l.has(x) ? l.get(x).length : 0), 0), west = (x) => /west/.test(x) ? 1 : 0, want = cp.reg === 'west' ? 1 : 0;
-        pick = m.slice().sort((a, b) => (Math.abs(west(a) - want) - Math.abs(west(b) - want)) || (n(b) - n(a)) || (a < b ? -1 : 1))[0];
+        const jn = cp.k.replace(/ /g, ''), own = (x) => { const b = x.replace(/\.[a-z]{2,3}$/, '').replace(/[^a-z0-9]/g, ''); return b === jn || b === jn + 'channel' || b === jn + 'network' || b === jn + 'tv' ? 0 : 1; }; // an id that is the name itself (history.us) beats one that only lists it as another name (nyclifewnye.us)
+        pick = m.slice().sort((a, b) => (own(a) - own(b)) || (Math.abs(west(a) - want) - Math.abs(west(b) - want)) || (n(b) - n(a)) || (a < b ? -1 : 1))[0];
         break;
       }
     }
