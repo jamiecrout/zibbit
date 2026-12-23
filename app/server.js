@@ -797,16 +797,20 @@ const xmltvTime = (t) => {
   if (m[7]) v -= (m[7][0] === '-' ? -1 : 1) * (+m[7].slice(1, 3) * 3600 + +m[7].slice(3, 5) * 60);
   return v;
 };
-/* Second try, only for providers listed in the "epgCleanNames" setting (default: Dream4k) and only for a channel the exact name did not match.
+/* Second try, only for providers listed in the "epgCleanNames" setting (default: all providers) and only for a channel the exact name did not match.
  * Both names lose their decoration (symbols and emoji such as ❄ ✪, superscript and small-capital letters such as ᴴᴰ), a leading prefix ("|US|", "US-S|", "BE|", "24/7:", "DE:")
  * and trailing quality or source tags (FHD, HD, UHD, SD, 4K, (S)), and are compared without regard to case.
  * When several guide channels share the cleaned name: the one whose id ends in the country the prefix names, else in .us, if exactly one does; otherwise none. */
-const cleanNamesOn = (p) => { const l = Array.isArray(FILE_SETTINGS.epgCleanNames) ? FILE_SETTINGS.epgCleanNames : ['dream4k']; const a = String(p.id).toLowerCase(), b = String(p.name || '').toLowerCase(); return l.some((x) => { x = String(x).toLowerCase(); return x === a || x === b; }); };
+const cleanNamesOn = (p) => { const l = Array.isArray(FILE_SETTINGS.epgCleanNames) ? FILE_SETTINGS.epgCleanNames : ['*']; const a = String(p.id).toLowerCase(), b = String(p.name || '').toLowerCase(); return l.some((x) => { x = String(x).toLowerCase(); return x === '*' || x === 'all' || x === a || x === b; }); };
 const cleanParts = (n) => {
   let t = String(n == null ? '' : n).replace(/[\p{So}\p{Sk}\p{Lm}\p{Cf}\uFE0E\uFE0F\u00B2\u00B3\u00B9\u2070-\u209F]/gu, '').replace(/\s+/g, ' ').trim(), cc = '', m;
   if ((m = /^\|\s*([^|]{1,12}?)\s*\|\s*/.exec(t)) || (m = /^([A-Za-z]{2,3})(?:-[A-Za-z0-9]{1,3})?\s*\|\s*/.exec(t)) || (m = /^(24\/7|[A-Za-z]{2})\s*:\s*/.exec(t))) { t = t.slice(m[0].length); if (/^[A-Za-z]{2,3}$/.test(m[1])) cc = m[1].toLowerCase(); }
   for (;;) { const u = t.replace(/\s*(?:\(S\)|\[S\]|FHD|UHD|HD|SD|4K)$/i, '').trim(); if (u === t) break; t = u; }
-  return { k: t.toLowerCase(), cc };
+  // then the words that differ between sources but not between channels: "&" and "+", punctuation, a feed word (East/West), and filler words (Channel, Network, TV, The)
+  let tk = t.toLowerCase().replace(/&/g, ' and ').replace(/\+/g, ' plus ').replace(/['’`]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean), reg = '';
+  if (tk.length > 1) tk = tk.filter((x) => { if (x === 'east' || x === 'west' || x === 'eastern' || x === 'pacific') { reg = x === 'west' || x === 'pacific' ? 'west' : 'east'; return false; } return true; });
+  const kept = tk.filter((x) => x !== 'channel' && x !== 'network' && x !== 'tv' && x !== 'television' && x !== 'the' && x !== 'hd');
+  return { k: (kept.length ? kept : tk).join(' '), cc, reg };
 };
 const cleanName = (n) => cleanParts(n).k;
 const guideName = (n) => String(n == null ? '' : n); // the name exactly as written, nothing folded or stripped: "DE: THE OFFICE ᴿᴬᵂ" is not "THE OFFICE", and "Zeta" is not "ZETA"
@@ -957,7 +961,16 @@ function resolveXmlHow(g, ch) {
   if (g.cleanIdx && g.cleanIdx.size) {
     const cp = cleanParts(ch.n), ids = (g.cleanIdx.get(cp.k) || []).filter(has);
     let pick = ids.length === 1 ? ids[0] : '';
-    for (const sfx of pick ? [] : [cp.cc, 'us']) { if (!sfx) continue; const m = ids.filter((x) => x.endsWith('.' + sfx)); if (m.length === 1) { pick = m[0]; break; } }
+    for (const sfx of pick ? [] : [cp.cc, 'us']) {
+      if (!sfx) continue;
+      const m = ids.filter((x) => x.endsWith('.' + sfx));
+      if (m.length === 1) { pick = m[0]; break; }
+      if (m.length > 1) { // several guide channels for one brand: the feed the name asks for (no East/West word means East), then the one with the most listings
+        const n = (x) => g.lists.reduce((a, l) => a + (l.has(x) ? l.get(x).length : 0), 0), west = (x) => /west/.test(x) ? 1 : 0, want = cp.reg === 'west' ? 1 : 0;
+        pick = m.slice().sort((a, b) => (Math.abs(west(a) - want) - Math.abs(west(b) - want)) || (n(b) - n(a)) || (a < b ? -1 : 1))[0];
+        break;
+      }
+    }
     if (pick) return [pick, 'cleaned'];
   }
   if (g.callIdx) for (const c of callSigns(ch.n)) { // local station: prefer the plain id (wls.us) over digital variants
@@ -2637,6 +2650,7 @@ async function handleAdmin(req, res, user, url) {
       trimFromNames: (Array.isArray(rawTrim) ? rawTrim : String(rawTrim).split(',')).map((x) => String(x).trim()).filter(Boolean),
       stripSuperscripts: calcStrip(),
       epgNameMatch: f.epgNameMatch !== false,
+      epgCleanNames: Array.isArray(f.epgCleanNames) ? f.epgCleanNames : ['*'],
       epgProviderFallback: f.epgProviderFallback === true,
       linksPublic: f.linksPublic === true,
       convertEac3Audio: f.convertEac3Audio !== false,
@@ -2665,6 +2679,7 @@ async function handleAdmin(req, res, user, url) {
     }
     if ('stripSuperscripts' in b) s0.stripSuperscripts = !!b.stripSuperscripts;
     if ('epgNameMatch' in b) s0.epgNameMatch = !!b.epgNameMatch;
+    if ('epgCleanNames' in b) s0.epgCleanNames = (Array.isArray(b.epgCleanNames) ? b.epgCleanNames : String(b.epgCleanNames || '').split(/[,\n]/)).map((x) => String(x).trim()).filter(Boolean).slice(0, 50);
     if ('epgProviderFallback' in b) s0.epgProviderFallback = !!b.epgProviderFallback;
     if ('convertEac3Audio' in b) s0.convertEac3Audio = !!b.convertEac3Audio;
     if ('linksPublic' in b) s0.linksPublic = !!b.linksPublic;

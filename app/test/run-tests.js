@@ -634,9 +634,15 @@ async function main() {
     r = await A('GET', '/api/p/alpha-tv/epg-link?s=103');
     ok(r.status === 200 && r.j.guide === 'zeta.us' && r.j.how === 'name', 'a channel whose name is exactly the guide channel’s name is matched by name');
     r = await A('GET', '/api/p/alpha-tv/epg-link?s=105');
-    ok(r.status === 200 && r.j.guide === '' && r.j.how === '', 'a name that differs only in capital letters is not matched');
+    ok(r.status === 200 && r.j.guide === 'zeta.us' && r.j.how === 'cleaned', 'a name that differs only in capital letters is matched by its cleaned name (cleaning is on for every provider by default)');
     r = await A('GET', '/api/p/alpha-tv/epg-link?s=104');
-    ok(r.status === 200 && r.j.guide === '' && r.j.how === '', 'a name with a country tag and quality mark is not matched to the plain name');
+    ok(r.status === 200 && r.j.guide === 'zeta.us' && r.j.how === 'cleaned', 'a name with a country tag and quality mark is matched to the plain name by its cleaned name');
+    r = await A('GET', '/api/admin/settings');
+    ok(JSON.stringify(r.j.epgCleanNames) === JSON.stringify(['*']), 'name cleaning is on for every provider unless the list says otherwise');
+    r = await A('PUT', '/api/admin/settings', { epgCleanNames: 'dream4k, trex' });
+    r = await A('GET', '/api/admin/settings');
+    ok(JSON.stringify(r.j.epgCleanNames) === JSON.stringify(['dream4k', 'trex']), 'the name-cleaning list can be saved from the settings API');
+    r = await A('PUT', '/api/admin/settings', { epgCleanNames: ['*'] });
     r = await A('POST', '/api/p/alpha-tv/epg-link', { s: '102', from: '101' });
     ok(r.status === 200 && r.j.guide === 'alpha.us' && r.j.how === 'link' && r.j.now === 'Alpha Now', 'copying another channel’s guide takes effect at once');
     r = await A('GET', '/api/p/alpha-tv/epg-grid?ids=102');
