@@ -1991,7 +1991,7 @@ async function handleProviderApi(req, res, p, action, url, st, user) {
     if (gid) for (const m of g.lists) { const l = m.get(gid); const e = l && l.find((x) => x.start <= now && now < x.end); if (e) { cur = String(e.title || '').slice(0, 120); break; } }
     const nid = g.nameIdx.get(guideName(ch.n)) || '', eid = ch.e ? String(ch.e).toLowerCase() : '';
     const cnt = (x) => (x ? g.lists.map((m) => (m.get(x) || []).length) : null); // diagnostic: what each way of matching points to, and how many listings each source kept for it
-    return json(res, 200, { name: dispName(ch.n), guide: gid, how, now: cur, why: { nameEntry: nid, nameEntryListings: cnt(nid), providerId: eid, providerIdListings: cnt(eid), cleanedEntries: g.cleanIdx ? (g.cleanIdx.get(cleanName(ch.n)) || []) : null } });
+    return json(res, 200, { name: dispName(ch.n), guide: gid, how, now: cur, why: { raw: ch.n, nameEntry: nid, nameEntryListings: cnt(nid), providerId: eid, providerIdListings: cnt(eid), cleanedEntries: g.cleanIdx ? (g.cleanIdx.get(cleanName(ch.n)) || []) : null } });
   }
   if (action === 'epg-now' && req.method === 'GET') {
     const ids0 = String(url.searchParams.get('ids') || '').split(',').filter((x) => /^\d+$/.test(x)).slice(0, 30);
