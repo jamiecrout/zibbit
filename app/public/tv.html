@@ -1387,7 +1387,18 @@ function showX(p) { // bring the highlighted programme into view after a sideway
   G.gx = Math.max(0, G.gx);
 }
 let wrapHold = 0, lastGuideMove = 0;
-function guideMove(k) {
+/* a held Up or Down speeds up the longer it is held: after a second the cursor moves about 30 rows a second, after two about 60, after three and a half about 100,
+   whatever the remote's repeat rate is, and never more than one screenful per repeat so the channel being looked for cannot be skipped over. A tap, or a hold that is let go, starts again at one row. */
+let holdFrom = 0, holdLast = 0;
+function holdStep(e) {
+  const now = Date.now();
+  if (!(e && e.repeat)) { holdFrom = 0; holdLast = now; return 1; }
+  if (!holdFrom) holdFrom = now;
+  const t = now - holdFrom, dt = Math.min(250, now - holdLast); holdLast = now;
+  const rate = t < 1000 ? 0 : t < 2000 ? 30 : t < 3500 ? 60 : 100;
+  return Math.max(1, Math.min(G.vis, Math.round(rate * dt / 1000)));
+}
+function guideMove(k, e) {
   const it = S.items[G.i];
   if (S.items.length > 1 && ((k === 'up' && G.i === 0) || (k === 'down' && G.i === S.items.length - 1))) { // at an end: a held key stops there for a moment, so the jump to the other end is noticed; a single press wraps at once
     const now = Date.now();
@@ -1395,8 +1406,8 @@ function guideMove(k) {
     if (now - lastGuideMove < 250) { wrapHold = now + 600; return; }
   }
   lastGuideMove = Date.now();
-  if (k === 'up') { G.i = G.i === 0 ? S.items.length - 1 : G.i - 1; }
-  else if (k === 'down') { G.i = G.i < S.items.length - 1 ? G.i + 1 : 0; }
+  if (k === 'up') { G.i = G.i === 0 ? S.items.length - 1 : Math.max(0, G.i - holdStep(e)); }
+  else if (k === 'down') { G.i = G.i < S.items.length - 1 ? Math.min(S.items.length - 1, G.i + holdStep(e)) : 0; }
   else if (k === 'pgup') G.i = Math.max(0, G.i - G.vis);
   else if (k === 'pgdn') G.i = Math.min(S.items.length - 1, G.i + G.vis);
   else if (k === 'left' || k === 'right') {
@@ -2002,7 +2013,7 @@ function handle(k, e) {
     return true;
   }
   if (zone === 'guide') {
-    if (['up', 'down', 'left', 'right', 'pgup', 'pgdn'].includes(k)) guideMove(k);
+    if (['up', 'down', 'left', 'right', 'pgup', 'pgdn'].includes(k)) guideMove(k, e);
     else if (k === 'ok') guideOk();
     return true;
   }
