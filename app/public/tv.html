@@ -1129,6 +1129,12 @@ async function recentItems(pid) {
   const items = got.filter(Boolean);
   return { items, total: items.length, truncated: false };
 }
+/* at start the channel to resume is only known after the list has loaded: put the cursor on it, when it is in the list on screen */
+function focusPlaying() {
+  if (!S.current || !S.sel || S.sel.p !== S.current.p) return;
+  const k = S.items.findIndex((x) => x.s === S.current.s);
+  if (k >= 0) { G.i = k; renderGuide(); }
+}
 async function loadItems() {
   const sel = S.sel, seq = ++S.loadSeq;
   if (!sel) return;
@@ -2857,14 +2863,14 @@ async function init() {
   if (info.last && info.last.p === sel.p) {
     try {
       const ch = await api(`/api/p/${info.last.p}/channel?s=${info.last.s}`);
-      if (!S.current) { S.current = { s: ch.s, n: ch.n, i: ch.i, p: info.last.p }; renderNow(); showOverlay('Last watched', ch.n); loadCurrentEpg(); }
+      if (!S.current) { S.current = { s: ch.s, n: ch.n, i: ch.i, p: info.last.p }; renderNow(); showOverlay('Last watched', ch.n); loadCurrentEpg(); focusPlaying(); }
     } catch { /* channel may be gone */ }
   }
   setZone(S.items.length ? 'guide' : 'side');
   if (settings.resume && info.last && !S.vod) { // off by default: start the last channel, on whichever provider it was, unless the adult lock holds it back
     try {
       const ch = await api(`/api/p/${info.last.p}/channel?s=${info.last.s}`); // a locked channel answers 403, so it is skipped
-      S.pid = info.last.p; S.current = { s: ch.s, n: ch.n, i: ch.i, p: info.last.p }; renderNow(); loadCurrentEpg();
+      S.pid = info.last.p; S.current = { s: ch.s, n: ch.n, i: ch.i, p: info.last.p }; renderNow(); loadCurrentEpg(); focusPlaying();
       play(S.current); // stays in the guide, the picture starts in the preview
     } catch { /* gone, locked or not reachable: stay in the guide */ }
   }
