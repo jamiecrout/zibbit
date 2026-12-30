@@ -4,9 +4,9 @@
  * The networks are the English-language ones from IndieWire's ranking of U.S. channels by 2023 primetime viewers (Nielsen); Spanish-language
  * channels are left out. For each network the provider's channels are searched by cleaned name, and one is chosen:
  *   1. not one that gave no picture when it was tried (the resolution scan, see scanner.js)
- *   2. one that is known to play (the scan saw a picture) before one that has not been tried
- *   3. for NBC, CBS, ABC, FOX and CW: a station from the places named in the "topLocal" setting (call signs or a town)
- *   4. a channel marked U.S. before one with no country, and that before a U.K. or Canadian one (other countries are never taken; French Canadian ones are left out)
+ *   2. a channel marked U.S. before one with no country, and that before a U.K. or Canadian one (other countries are never taken; French Canadian ones are left out)
+ *   3. for NBC, CBS, ABC, FOX and CW: a station from the places named in the "topLocal" setting (call signs or towns, nearest first), the nearest one named winning
+ *   4. one that is known to play (the scan saw a picture) before one that has not been tried
  *   5. the sharpest picture (what the scan measured, otherwise what the name says: 4K, FHD, HD, SD)
  *   6. the provider's own order
  * The next best few are kept as the ones to try when the pick goes bad, and the scan keeps looking at them. */
@@ -59,16 +59,18 @@ module.exports = function toplist(o) {
     });
     x = { byKey, list }; indexes.set(cat, x); return x;
   }
-  const localRe = (tokens) => { const t = (tokens || []).map((s) => String(s).trim().toLowerCase().replace(/[^a-z0-9 ]/g, '')).filter(Boolean); return t.length ? new RegExp('\\b(?:' + t.join('|') + ')\\b') : null; };
+  /* the "topLocal" setting is a list of call signs and towns, nearest first: a station that names the first one beats one that names the second, and so on */
+  const localRes = (tokens) => (tokens || []).map((s) => String(s).trim().toLowerCase().replace(/[^a-z0-9 ]/g, '')).filter(Boolean).map((t) => new RegExp('\\b' + t + '\\b'));
+  const nearness = (res, raw) => { const n = String(raw).toLowerCase().normalize('NFKC'); for (let i = 0; i < res.length; i++) if (res[i].test(n)) return i; return -1; };
 
   /* ctx: { height(sid) known picture height or 0, dead(sid) tried and no picture, local: ['wlbt', ...], hidden: Set of sids, skip(entry id) -> Set of sids }
      returns the picks (A to Z) with up to three spares each */
   function build(cat, ctx) {
-    const ix = index(cat), re = localRe(ctx.local), out = [];
+    const ix = index(cat), res = localRes(ctx.local), out = [];
     for (const e of entries) {
       const cand = [];
-      for (const k of e.keys) for (const r of ix.byKey.get(k) || []) cand.push({ r, loc: false });
-      if (e.local && re) for (const r of ix.list) if (r.key.startsWith(e.base + ' ') && re.test(String(r.ch.n).toLowerCase().normalize('NFKC'))) cand.push({ r, loc: true });
+      for (const k of e.keys) for (const r of ix.byKey.get(k) || []) cand.push({ r, loc: -1 });
+      if (e.local && res.length) for (const r of ix.list) if (r.key.startsWith(e.base + ' ')) { const k = nearness(res, r.ch.n); if (k >= 0) cand.push({ r, loc: k }); }
       let ok = cand.filter((c) => c.r.cc in CC_RANK && !c.r.fr && !(ctx.hidden && ctx.hidden.has(c.r.ch.s)));
       const sk = ctx.skip ? ctx.skip(e.id) : null;
       if (sk && sk.size) { const left = ok.filter((c) => !sk.has(c.r.ch.s)); if (left.length) ok = left; }
@@ -77,7 +79,7 @@ module.exports = function toplist(o) {
       ok = ok.filter((c) => (seen.has(c.r.ch.s) ? false : (seen.add(c.r.ch.s), true)));
       const sc = (c) => {
         const s = c.r.ch.s, h = ctx.height ? ctx.height(s) : 0, dead = !h && ctx.dead && ctx.dead(s);
-        return [dead ? 1 : 0, CC_RANK[c.r.cc], h ? 0 : 1, c.loc ? 0 : 1, -(h || tagHeight(c.r.ch.n)), c.r.order];
+        return [dead ? 1 : 0, CC_RANK[c.r.cc], c.loc < 0 ? 1e6 : c.loc, h ? 0 : 1, -(h || tagHeight(c.r.ch.n)), c.r.order];
       };
       ok.sort((a, b) => { const x = sc(a), y = sc(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; });
       out.push({ id: e.id, name: e.name, ch: ok[0].r.ch, spares: ok.slice(1, 4).map((c) => c.r.ch) });

@@ -1053,6 +1053,11 @@ async function main() {
       const bld = (h, d, sk) => T.build(cat, { height: (x) => (h || {})[x] || 0, dead: (x) => !!(d || {})[x], local: ['wlbt'], hidden: new Set(), skip: () => new Set(sk || []) });
       const by = (l, id) => (l.find((x) => x.id === id) || {}).ch;
       let l = bld();
+      { const c2 = { categories: [{ id: '1', name: 'US| General' }], channels: ['NBC', 'NBC 13 (WVTM) BIRMINGHAM', 'NBC 30 (WGBC) MERIDIAN', 'NBC 7 (WDAM) HATTIESBURG', 'NBC 5 (WMC) MEMPHIS'].map((n, i) => ({ s: String(i + 1), n, c: '1' })) };
+        const pk = (loc) => (T.build(c2, { height: () => 0, dead: () => false, local: loc, hidden: new Set(), skip: () => new Set() }).find((x) => x.id === 'nbc') || {}).ch;
+        ok(pk(['wlbt', 'meridian', 'hattiesburg', 'memphis', 'birmingham']).n.includes('MERIDIAN'), 'top channels: with no local station the nearest one on the list is used');
+        ok(pk(['wlbt', 'hattiesburg', 'meridian']).n.includes('HATTIESBURG'), 'top channels: the order of the list decides which is nearest');
+        ok(pk(['wlbt']).n === 'NBC', 'top channels: stations that are not on the list are not used'); }
       ok(by(l, 'tnt') && by(l, 'tnt').n === 'US| TNT FHD', 'top channels: the sharper US feed wins by its name tag');
       ok(by(l, 'nbc') && by(l, 'nbc').n.includes('WLBT'), 'top channels: the local station beats a plain NBC');
       ok(by(l, 'cnn') && by(l, 'cnn').cc !== 'fr' && /CNN HD/.test(by(l, 'cnn').n), 'top channels: a Canadian English feed is allowed and the French one is not');
