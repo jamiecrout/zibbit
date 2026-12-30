@@ -810,7 +810,7 @@ function startPlay(it, pid = S.pid) { // pid: the provider the channel belongs t
   { // remember which guide list this channel was reached from, so jumping back to it lands in that list
     let l = S.nextSel || (S.sel && S.sel.p === pid ? S.sel : null); S.nextSel = null;
     if (l && (l.k === 'search' || l.k === 'recent')) l = null;
-    recent.add(pid, it, l ? (l.k === 'fav' ? { p: l.p, k: 'fav' } : l.k === 'all' ? { p: l.p, k: 'all' } : { p: l.p, id: l.id, k: l.k }) : null);
+    recent.add(pid, it, l ? (l.k === 'fav' ? { p: l.p, k: 'fav' } : l.k === 'top' ? { p: l.p, k: 'top' } : l.k === 'all' ? { p: l.p, k: 'all' } : { p: l.p, id: l.id, k: l.k }) : null);
   }
   const base = `/live/${pid}/${it.s}`, q = `?cid=${encodeURIComponent(CID)}`;
   S.rw = !!(S.me && S.me.rewind > 0); // the server keeps a buffer for this channel, so the picture can be wound back
@@ -1029,13 +1029,14 @@ function liveNodes() {
     if (!b) { out.push({ t: 'info', label: 'Loading…', child: true }); continue; }
     if (b.err) { out.push({ t: 'retry', p: p.id, label: 'Couldn’t load. OK to retry', child: true }); continue; }
     out.push({ t: 'fav', p: p.id, label: '★  Favorites', ct: b.favs.size, child: true });
+    if (b.boot && b.boot.top > 0) out.push({ t: 'top', p: p.id, label: 'Top channels', ct: b.boot.top, child: true });
     out.push({ t: 'all', p: p.id, label: 'All channels', child: true });
     for (const g of b.groups) { const c = b.cats.get(g); if (c) out.push({ t: 'grp', p: p.id, id: g, label: lockMark(c) + (c.name || '(unnamed)'), lock: !!c.lock, ct: c.count, child: true }); }
     if (!b.groups.length) out.push({ t: 'manage', p: p.id, label: 'Manage groups…', child: true, dim: true });
   }
   return out;
 }
-const isSel = (n) => vodSelMatch(n) || (n.t === 'gsearch' && S.mode === 'tv' && LS.on) || (S.mode === 'tv' && !LS.on && S.sel && n.p === S.sel.p && ((n.t === 'fav' && S.sel.k === 'fav') || (n.t === 'recent' && S.sel.k === 'recent') || (n.t === 'all' && S.sel.k === 'all') || (n.t === 'grp' && S.sel.k === 'grp' && S.sel.id === n.id)));
+const isSel = (n) => vodSelMatch(n) || (n.t === 'gsearch' && S.mode === 'tv' && LS.on) || (S.mode === 'tv' && !LS.on && S.sel && n.p === S.sel.p && ((n.t === 'fav' && S.sel.k === 'fav') || (n.t === 'top' && S.sel.k === 'top') || (n.t === 'recent' && S.sel.k === 'recent') || (n.t === 'all' && S.sel.k === 'all') || (n.t === 'grp' && S.sel.k === 'grp' && S.sel.id === n.id)));
 function renderTree() {
   const keep = T.nodes[T.i];
   T.nodes = buildNodes();
@@ -1141,6 +1142,7 @@ async function loadItems() {
   const pid = sel.p;
   let path;
   if (sel.k === 'fav') path = `/api/p/${pid}/channels?fav=1`;
+  else if (sel.k === 'top') path = `/api/p/${pid}/channels?top=1`;
   else if (sel.k === 'recent') path = null;
   else if (sel.k === 'search') path = `/api/p/${pid}/channels?q=${encodeURIComponent(sel.q)}`;
   else if (sel.k === 'all') path = `/api/p/${pid}/channels?cat=${ALL}`;
@@ -1185,7 +1187,7 @@ function updateToolbar() {
   let label = '';
   if (s) {
     const b = bootOf(s.p), pn = prov(s.p) ? prov(s.p).name : '';
-    label = s.k === 'recent' ? 'Recent' : s.k === 'fav' ? 'Favorites' : s.k === 'all' ? 'All channels' : s.k === 'search' ? `Search “${s.q}”` : (b && b.cats && b.cats.get(s.id) ? b.cats.get(s.id).name : 'Group');
+    label = s.k === 'recent' ? 'Recent' : s.k === 'fav' ? 'Favorites' : s.k === 'top' ? 'Top channels' : s.k === 'all' ? 'All channels' : s.k === 'search' ? `Search “${s.q}”` : (b && b.cats && b.cats.get(s.id) ? b.cats.get(s.id).name : 'Group');
     $('#chSearch').lastChild.textContent = s.k === 'search' ? 'Search again' : 'Search';
     label = `${pn}: ${label}  ·  ${n}${S.truncated ? '+' : ''} channels  ·  hold OK for options`;
   }
@@ -1831,6 +1833,10 @@ function channelMenu() {
   m.row(b && b.favs.has(it.s) ? 'Remove from favorites' : 'Add to favorites', async () => {
     const on = await toggleFav(pid, it.s);
     if (on === false && S.sel.k === 'fav') { S.items = S.items.filter((x) => x.s !== it.s); S.total--; G.i = Math.min(G.i, Math.max(0, S.items.length - 1)); if (!S.items.length) gmsg('No favorites yet', 'Hold OK on a channel to add one.'); updateToolbar(); renderGuide(); }
+  });
+  if (S.sel.k === 'top') m.row('Use another feed for this', async () => {
+    try { await send(`/api/p/${pid}/top-skip`, { s: it.s }, 'POST'); } catch { return toast('Couldn’t save that change'); }
+    const keep = S.sel; await select(keep); toast('Switched to the next best feed.');
   });
   if (S.sel.k === 'fav' || S.sel.k === 'grp') {
     m.row('Reorder', () => startCarry({ kind: 'chan' }));

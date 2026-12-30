@@ -324,6 +324,7 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;text-decorat
     <nav id="tabs" role="tablist">
       <button role="tab" data-tab="channels" aria-selected="true">Channels</button>
       <button role="tab" data-tab="favorites" aria-selected="false">Favorites</button>
+      <button role="tab" data-tab="top" aria-selected="false" id="tabTop" hidden>Top</button>
       <button role="tab" data-tab="vod" aria-selected="false" id="tabVod" hidden>Movies &amp; Shows</button>
     </nav>
 
@@ -940,6 +941,11 @@ function rowEl(it) {
   star.setAttribute('aria-pressed', String(S.favs.has(it.s)));
   star.addEventListener('click', () => toggleFav(it, star, li));
   chan.append(pick, star);
+  if (S.tab === 'top') { // a pick that does not work: move to the next best feed for that network
+    const alt = el('button', 'star', '⇄'); alt.type = 'button'; alt.title = 'Use another feed for this'; alt.setAttribute('aria-label', 'Use another feed for ' + it.n);
+    alt.addEventListener('click', async () => { try { await send(`/api/p/${S.pid}/top-skip`, { s: it.s }, 'POST'); } catch { return; } loadList(); });
+    chan.append(alt);
+  }
   li.append(chan, el('div', 'slots'));
   if (S.current && S.current.p === S.pid && S.current.s === it.s && (S.starting || S.playing)) li.classList.add('live');
   if (rowObserver) rowObserver.observe(li); else queueEpg(li);
@@ -989,7 +995,7 @@ function renderList() {
     return showMsg(S.catId === ALL ? 'Nothing to show' : 'This group is empty', S.catId === ALL ? 'Every channel in your groups is hidden.' : 'Pick another group from the menu above.');
   }
   const n = S.total.toLocaleString();
-  $('#count').textContent = S.tab === 'favorites' ? `${n} favorite${S.total === 1 ? '' : 's'}`
+  $('#count').textContent = S.tab === 'top' ? `${n} top channel${S.total === 1 ? '' : 's'}, A to Z` : S.tab === 'favorites' ? `${n} favorite${S.total === 1 ? '' : 's'}`
     : q ? `${n}${S.truncated || S.total >= 500 ? '+' : ''} matches in your groups` : `${n} channels${S.hiddenCount ? `, ${S.hiddenCount} hidden` : ''}`;
   $('#grid').hidden = false;
   $('#grid').classList.toggle('editing', S.edit);
@@ -1004,6 +1010,7 @@ async function loadList() {
   const q = $('#search').value.trim();
   let path;
   if (S.tab === 'favorites') path = `/api/p/${pid}/channels?fav=1`;
+  else if (S.tab === 'top') path = `/api/p/${pid}/channels?top=1`;
   else if (q) path = `/api/p/${pid}/channels?q=${encodeURIComponent(q)}`;
   else if (S.catId !== null) path = `/api/p/${pid}/channels?cat=${encodeURIComponent(S.catId)}`;
   else { S.items = []; S.total = 0; return showMsg('No groups chosen yet', 'Pick the provider groups you want to watch.', 'Manage groups', () => setTab('manage')); }
@@ -1784,6 +1791,7 @@ async function refreshAdult(reload) { // pick up the server's view after the loc
   try {
     const b = await api(`/api/p/${S.pid}/bootstrap`);
     S.boot = b; S.cats = new Map(b.categories.map((c) => [c.id, c])); S.favs = new Set(b.favorites); S.adult = b.adult || S.adult;
+    $('#tabTop').hidden = !(b.top > 0); if (b.top > 0 === false && S.tab === 'top') setTab('channels');
     buildManage(); updateGroupBtn();
   } catch { /* the next load shows the problem */ }
   V.cats.clear();

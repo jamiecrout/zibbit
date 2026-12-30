@@ -813,6 +813,18 @@ const cleanParts = (n) => {
   return { k: (kept.length ? kept : tk).join(' '), cc, reg };
 };
 const cleanName = (n) => cleanParts(n).k;
+const topList = require('./toplist')({ cleanParts });
+/* what the Top channels list remembers per provider: feeds the person moved away from, the pick last time (to tell when it changes), and when the picks were last looked at again */
+const topFile = (pid) => path.join(CONFIG_DIR, 'cache', 'top-' + String(pid).replace(/[^a-z0-9_-]/gi, '_') + '.json');
+const topStates = new Map();
+function topState(pid) {
+  let s = topStates.get(pid);
+  if (!s) { try { s = JSON.parse(fs.readFileSync(topFile(pid), 'utf8')); } catch { s = {}; } if (!s || typeof s !== 'object' || Array.isArray(s)) s = {}; if (!s.skip || typeof s.skip !== 'object') s.skip = {}; if (!s.last || typeof s.last !== 'object') s.last = {}; topStates.set(pid, s); }
+  return s;
+}
+function topSave(pid) { try { fs.mkdirSync(path.dirname(topFile(pid)), { recursive: true }); fs.writeFileSync(topFile(pid), JSON.stringify(topStates.get(pid) || {})); } catch (e) { console.log(`[zibbit] the Top channels list could not be saved: ${e.message}`); } }
+const topLocalList = () => (Array.isArray(FILE_SETTINGS.topLocal) ? FILE_SETTINGS.topLocal : []);
+const topPicks = (p, cat, hidden) => { const st = topState(p.id); return topList.build(cat, { height: (s) => scan.height(p.id, s), dead: (s) => scan.dead(p.id, s), local: topLocalList(), hidden: hidden || null, skip: (id) => new Set(st.skip[id] || []) }); };
 const guideName = (n) => String(n == null ? '' : n); // the name exactly as written, nothing folded or stripped: "DE: THE OFFICE ᴿᴬᵂ" is not "THE OFFICE", and "Zeta" is not "ZETA"
 // US station call signs (WLS, WGBA, KERA): a last-resort way to line a local channel up with a guide id such as wlsdt.us
 const callSigns = (n) => { const out = []; const re = /(?:^|[^A-Z0-9])([WK][A-Z]{2,3})(?:-?(?:TV|DT\d?|HD))?(?![A-Z0-9])/g, u = String(n || '').normalize('NFKC').toUpperCase(); let m; while ((m = re.exec(u))) out.push(m[1].toLowerCase()); return out; };
@@ -881,8 +893,9 @@ function allStates() {
   const users = getUsers();
   return users.length ? users.map(stateFor) : [stateFor(null)];
 }
-function wantedStreams(p, cat) {
+function wantedStreams(p, cat, withTop) { // withTop: also the Top channels list's picks and spares (for the resolution scan and for guide listings, never for deciding that a guide must be reloaded)
   const sids = new Set();
+  if (withTop) for (const s of topList.watch(topPicks(p, cat))) sids.add(s);
   for (const st of allStates()) {
     const ps = st.data.providers && st.data.providers[p.id];
     if (!ps) continue;
@@ -899,7 +912,7 @@ const scan = require('./scanner')({
   log: (m) => console.log('[zibbit] ' + m),
   providers: () => [...providers.values()],
   supported: scanSupported,
-  wanted: async (p) => wantedStreams(p, await getCatalog(p)),
+  wanted: async (p) => wantedStreams(p, await getCatalog(p), true),
   urlFor: async (p, sid) => {
     if (p.type === 'm3u') { const ch = (await getCatalog(p)).byId.get(sid); return ch && ch.u ? ch.u : null; }
     return `${p.url}/live/${encodeURIComponent(p.username)}/${encodeURIComponent(p.password)}/${sid}.ts`;
@@ -921,6 +934,29 @@ setInterval(async () => { // every ten minutes, when it has moved: how far the s
   for (const p of providers.values()) { if (!scan.supports(p)) continue; try { const c = scan.counts(p.id, await wantedStreams(p, await getCatalog(p))); const k = c.known + '/' + c.wanted; if (c.wanted && scanSeen.get(p.id) !== k) { scanSeen.set(p.id, k); console.log(`[zibbit] resolution scan ${p.name}: ${c.known} of ${c.wanted} channels in your groups and favorites have a known picture size`); } } catch { /* catalog not ready */ } }
 }, 600000).unref();
 
+/* Top channels: every half hour each provider's picks are worked out again from what the resolution scan has found; a change is logged. Once a week the picks that
+   were last seen working are put back in line to be looked at again, so a feed that has gone dead is noticed and swapped for the next best one. */
+async function topWatch() {
+  for (const p of providers.values()) {
+    try {
+      const cat = catalogs.get(p.id); if (!cat || !cat.channels.length) continue;
+      const st = topState(p.id), picks = topPicks(p, cat), first = !Object.keys(st.last).length;
+      let changed = false;
+      for (const pk of picks) {
+        const old = st.last[pk.id];
+        if (old === pk.ch.s) continue;
+        if (old && !first) { const oc = cat.byId.get(old); console.log(`[zibbit] ${p.name}: Top channels: ${pk.name} now uses "${dispName(pk.ch.n)}"${oc ? ` (was "${dispName(oc.n)}"${scan.dead(p.id, old) ? ': no picture' : ''})` : ''}`); }
+        st.last[pk.id] = pk.ch.s; changed = true;
+      }
+      if (!st.weekly) { st.weekly = Date.now(); changed = true; }
+      else if (Date.now() - st.weekly > 7 * 86400e3 && scanSupported(p)) { const n = scan.recheck(p.id, picks.map((x) => x.ch.s), 6 * 86400); st.weekly = Date.now(); changed = true; console.log(`[zibbit] ${p.name}: Top channels: ${n} of ${picks.length} picks are being looked at again this week`); }
+      if (changed) topSave(p.id);
+    } catch (e) { console.log(`[zibbit] Top channels check failed for ${p.name}: ${e.message}`); }
+  }
+}
+setTimeout(() => topWatch().catch(() => {}), 600000).unref();
+setInterval(() => topWatch().catch(() => {}), 1800000).unref();
+
 /* A Tablo's own listings, in the same shape as an XMLTV source. Channels are matched by the Tablo's channel identifier. */
 async function readTabloGuide(p, want) {
   const now = Math.floor(Date.now() / 1000);
@@ -931,7 +967,7 @@ async function readTabloGuide(p, want) {
 async function loadGuide(p, urls) {
   let cat = await getCatalog(p);
   if (cat.channels.length && (!('e' in cat.channels[0]) || ((p.type === 'tablo' || p.type === 'hdhr') && !cat.channels[0].e))) cat = await refreshCatalog(p); // a list saved before guide ids were kept
-  const wanted = wantedStreams(p, cat);
+  const wanted = wantedStreams(p, cat, true);
   const cleanOn = cleanNamesOn(p);
   const want = { ids: new Set(), names: new Set(), calls: new Set(), cleans: cleanOn ? new Set() : null, cleanIdx: cleanOn ? new Map() : null };
   for (const s of wanted) { const ch = cat.byId.get(s); if (ch.e) want.ids.add(ch.e.toLowerCase()); const k = guideName(ch.n); if (k) want.names.add(k); if (cleanOn) { const c = cleanName(ch.n); if (c) want.cleans.add(c); } for (const c of callSigns(ch.n)) want.calls.add(c); }
@@ -1780,6 +1816,7 @@ async function handleProviderApi(req, res, p, action, url, st, user) {
       groups: ps.groups,
       favorites: A.hide.size ? ps.favorites.filter((id) => { const ch = cat.byId.get(id); return !(ch && A.hide.has(ch.c)); }) : ps.favorites,
       adult: { on: A.gate.on, open: A.gate.open, hasPin: A.gate.hasPin },
+      top: topPicks(p, cat, new Set(ps.hidden)).filter((x) => !A.hide.has(x.ch.c)).length, // how many of the Top channels this provider has
       fetchedAt: cat.fetchedAt,
       total: cat.channels.length
     });
@@ -1806,6 +1843,8 @@ async function handleProviderApi(req, res, p, action, url, st, user) {
     const wantHidden = url.searchParams.get('hidden') === '1';
     if (url.searchParams.get('fav')) {
       list = ps.favorites.map((id) => cat.byId.get(id)).filter(Boolean);
+    } else if (url.searchParams.get('top')) {
+      list = topPicks(p, cat, hid).map((x) => x.ch);
     } else if (q) {
       const toks = q.split(/\s+/);
       const scope = url.searchParams.get('scope') === 'all' ? null : new Set(ps.groups);
@@ -2077,6 +2116,18 @@ async function handleProviderApi(req, res, p, action, url, st, user) {
     } else return json(res, 400, { error: 'unknown change' });
     saveState(st);
     return json(res, 200, { ok: true, hidden: ps.hidden.length });
+  }
+  if (action === 'top-skip' && req.method === 'POST') { // a Top channels pick that does not work: use the next best feed for that network
+    const body = await readBody(req);
+    const sid = String(body.s || '');
+    const cat = await getCatalog(p);
+    const pick = topPicks(p, cat, new Set(ps.hidden)).find((x) => x.ch.s === sid);
+    if (!pick) return json(res, 404, { error: 'not on the Top channels list' });
+    const st = topState(p.id);
+    st.skip[pick.id] = [...new Set([...(st.skip[pick.id] || []), sid])].slice(-20);
+    topSave(p.id);
+    console.log(`[zibbit] ${user ? user.name : 'someone'} moved ${p.name}'s Top channels pick for ${pick.name} off "${dispName(pick.ch.n)}"`);
+    return json(res, 200, { ok: true });
   }
   if (action === 'favorite' && req.method === 'POST') {
     const body = await readBody(req);
@@ -2652,6 +2703,7 @@ async function handleAdmin(req, res, user, url) {
       stripSuperscripts: calcStrip(),
       epgNameMatch: f.epgNameMatch !== false,
       epgCleanNames: Array.isArray(f.epgCleanNames) ? f.epgCleanNames : ['*'],
+      topLocal: Array.isArray(f.topLocal) ? f.topLocal : [],
       epgProviderFallback: f.epgProviderFallback === true,
       linksPublic: f.linksPublic === true,
       convertEac3Audio: f.convertEac3Audio !== false,
@@ -2680,6 +2732,7 @@ async function handleAdmin(req, res, user, url) {
     }
     if ('stripSuperscripts' in b) s0.stripSuperscripts = !!b.stripSuperscripts;
     if ('epgNameMatch' in b) s0.epgNameMatch = !!b.epgNameMatch;
+    if ('topLocal' in b) s0.topLocal = (Array.isArray(b.topLocal) ? b.topLocal : String(b.topLocal || '').split(/[,\n]/)).map((x) => String(x).trim()).filter(Boolean).slice(0, 30);
     if ('epgCleanNames' in b) s0.epgCleanNames = (Array.isArray(b.epgCleanNames) ? b.epgCleanNames : String(b.epgCleanNames || '').split(/[,\n]/)).map((x) => String(x).trim()).filter(Boolean).slice(0, 50);
     if ('epgProviderFallback' in b) s0.epgProviderFallback = !!b.epgProviderFallback;
     if ('convertEac3Audio' in b) s0.convertEac3Audio = !!b.convertEac3Audio;

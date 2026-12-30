@@ -71,6 +71,10 @@ module.exports = function scanner(o) {
     return best;
   }
 
+  /* a channel that was tried and gave no picture (it is tried again after retryDays), and: look again soon at known ones not seen for this long */
+  function dead(pid, sid) { const v = load(pid)[sid]; return !!(v && !(v[1] > 0)); }
+  function recheck(pid, sids, olderS) { const m = load(pid), t = sec(); let n = 0; for (const sid of sids) { const v = m[sid]; if (v && v[1] > 0 && t - v[2] >= olderS) { v[2] = 0; n++; } } if (n) touch(pid); return n; }
+
   function counts(pid, wanted) { const m = load(pid); let known = 0; for (const sid of wanted) if (m[sid] && m[sid][1] > 0) known++; return { known, wanted: wanted.size }; }
 
   let running = 0, busyTick = false;
@@ -114,5 +118,5 @@ module.exports = function scanner(o) {
   function start() { if (timer) return; timer = setInterval(() => tick().catch(() => {}), o.tickMs || 8000); if (timer.unref) timer.unref(); }
   function stop() { if (timer) clearInterval(timer); timer = null; for (const a of active.values()) { try { a.abort(); } catch { /* gone */ } } flush(); }
 
-  return { height, size, report, yieldTo, start, stop, tick, counts, flush, _load: load };
+  return { height, size, dead, recheck, report, yieldTo, start, stop, tick, counts, flush, _load: load };
 };

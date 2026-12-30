@@ -1,0 +1,89 @@
+'use strict';
+/* "Top channels": the best-known English-language networks, found in each provider's own channel list and kept listed A to Z.
+ *
+ * The networks are the English-language ones from IndieWire's ranking of U.S. channels by 2023 primetime viewers (Nielsen); Spanish-language
+ * channels are left out. For each network the provider's channels are searched by cleaned name, and one is chosen:
+ *   1. not one that gave no picture when it was tried (the resolution scan, see scanner.js)
+ *   2. one that is known to play (the scan saw a picture) before one that has not been tried
+ *   3. for NBC, CBS, ABC, FOX and CW: a station from the places named in the "topLocal" setting (call signs or a town)
+ *   4. a channel marked U.S. before one with no country, and that before a U.K. or Canadian one (other countries are never taken; French Canadian ones are left out)
+ *   5. the sharpest picture (what the scan measured, otherwise what the name says: 4K, FHD, HD, SD)
+ *   6. the provider's own order
+ * The next best few are kept as the ones to try when the pick goes bad, and the scan keeps looking at them. */
+
+// name[=other names, comma separated][|local]   (names are cleaned the way guide names are: "&" and "and", punctuation, HD/FHD tags and filler words do not matter)
+const NAMES = [
+  'ABC|local', 'ACCUWEATHER', 'ADULT SWIM', 'AMC', 'AMERICAN HEROES CHANNEL', 'ANIMAL PLANET', 'ANTENNA TV', 'AXS TV', 'A&E NETWORK=a and e,ae,a&e',
+  'BABY FIRST TV=babyfirst', 'BBC AMERICA', 'BET', 'BET HER', 'BIG TEN NETWORK=btn', 'BEIN SPORT=bein sports', 'BOOMERANG', 'BOUNCE TV', 'BRAVO',
+  'CARTOON NETWORK', 'CATCHY COMEDY', 'CBS|local', 'CHARGE!=charge', 'CLEO TV', 'CMT', 'CNBC', 'CNN', 'COMEDY CENTRAL', 'COMEDY.TV=comedy tv', 'COMET', 'COOKING CHANNEL', 'COURT TV', 'COURT TV MYSTERY', 'COZI TV=cozi', 'CW=the cw,cw network|local',
+  'DABL', 'DEFY TV', 'DESTINATION AMERICA', 'DISCOVERY CHANNEL=discovery', 'DISCOVERY FAMILY CHANNEL=discovery family', 'DISCOVERY LIFE CHANNEL=discovery life', 'DISNEY CHANNEL', 'DISNEY JUNIOR=disney jr', 'DISNEY XD',
+  'E!=e,e entertainment', 'ESPN', 'ESPN2', 'ESPNU', 'FETV=family entertainment tv', 'FOOD NETWORK', 'FOX|local', 'FOX BUSINESS NETWORK=fox business', 'FOX NEWS CHANNEL=fox news', 'FOX SPORTS 1=fs1', 'FOX SPORTS 2=fs2', 'FREEFORM', 'FX', 'FX MOVIE CHANNEL=fxm', 'FXX', 'FYI',
+  'GET TV=gettv', 'GOLF CHANNEL', 'GRIT', 'GREAT AMERICAN FAMILY=gaf', 'GSN', 'HALLMARK CHANNEL', 'HALLMARK DRAMA', 'HALLMARK MOVIES & MYSTERIES=hallmark movies and mysteries,hallmark mystery', 'HBO=hbo prime', 'HEROES AND ICONS=heroes icons',
+  'HGTV', 'HISTORY=history channel', 'HLN', 'ID=investigation discovery', 'IFC TV=ifc', 'INSP', 'ION', 'JUSTICE CENTRAL',
+  'LAFF', 'LIFETIME TELEVISION=lifetime', 'LIFETIME MOVIE NETWORK=lmn,lifetime movies', 'LOGO', 'MAGNOLIA NETWORK', 'ME TV=metv', 'MLB NETWORK', 'MOTOR TREND', 'MSNBC=ms now', 'MTV', 'MTV2',
+  'NATIONAL GEOGRAPHIC=nat geo,national geographic channel', 'NAT GEO WILD', 'NBA TV=nba-tv', 'NBC|local', 'NBCLX', 'NEWSMAX TV=newsmax', 'NEWSNATION', 'NFL NETWORK', 'NICK AT NITE=nick-at-nite', 'NICK JR', 'NICKELODEON=nick', 'NICKTOONS',
+  'OUTDOOR CHANNEL', 'OVATION', 'OWN', 'OXYGEN MEDIA=oxygen', 'PARAMOUNT=paramount network', 'POP', 'REELZ', 'RFD TV=rfd-tv', 'SCIENCE=science channel', 'SHOWTIME=showtime prime', 'SMITHSONIAN', 'SPORTSMAN CHANNEL', 'START TV', 'STARZ=starz primary', 'STORY TELEVISION=story tv', 'SUNDANCE TV', 'SYFY',
+  'TBD TV=tbd', 'TBS', 'TEENNICK', 'TENNIS CHANNEL', 'THE COWBOY CHANNEL=cowboy channel', 'THE WEATHER CHANNEL=weather channel', 'TLC', 'TNT', 'TRAVEL CHANNEL', 'TRUEREAL', 'TRUTV', 'TV LAND=tvland', 'TV ONE',
+  'UNIVERSAL KIDS', 'UP=up tv', 'USA NETWORK=usa', 'VH1', 'VICE', 'WE TV=wetv'
+];
+
+const CC_RANK = { '': 1, us: 0, usa: 0, ca: 2, can: 2, uk: 2, gb: 2, gbr: 2 }; // anything else is not taken
+const FRENCH = /\b(?:fr|fra|french|francais|fran[cç]ais|qu[eé]bec|qc|rds|tva|ici)\b/i;
+const tagHeight = (raw) => {
+  const t = String(raw || '').normalize('NFKC');
+  return /\b(?:4K|UHD)\b/i.test(t) ? 2160 : /\bFHD\b/i.test(t) ? 1080 : /\bHD\b/i.test(t) ? 720 : /\bSD\b/i.test(t) ? 480 : 0;
+};
+
+module.exports = function toplist(o) {
+  const cleanParts = o.cleanParts;
+  const entries = NAMES.map((spec) => {
+    const local = /\|local$/.test(spec); spec = spec.replace(/\|local$/, '');
+    const [name, alt] = spec.split('=');
+    const keys = new Set([cleanParts(name).k, ...String(alt || '').split(',').map((x) => cleanParts(x.trim()).k)].filter(Boolean));
+    return { id: cleanParts(name).k.replace(/ /g, '-') || name.toLowerCase(), name, keys, local, base: cleanParts(name).k };
+  }).sort((a, b) => a.name.replace(/^THE /, '').localeCompare(b.name.replace(/^THE /, ''), 'en', { numeric: true }));
+
+  /* a provider's channels by cleaned name, made once per catalog */
+  const indexes = new WeakMap();
+  function index(cat) {
+    let x = indexes.get(cat); if (x) return x;
+    const gcc = new Map(), gname = new Map(); for (const c of cat.categories || []) { gcc.set(c.id, cleanParts(c.name).cc); gname.set(c.id, String(c.name || '')); }
+    const byKey = new Map(), list = [];
+    cat.channels.forEach((ch, order) => {
+      const p = cleanParts(ch.n), cc = p.cc || gcc.get(ch.c) || '';
+      const rec = { ch, key: p.k, cc, order, fr: FRENCH.test(String(ch.n) + ' | ' + (gname.get(ch.c) || '')) };
+      list.push(rec);
+      if (!byKey.has(p.k)) byKey.set(p.k, []);
+      byKey.get(p.k).push(rec);
+    });
+    x = { byKey, list }; indexes.set(cat, x); return x;
+  }
+  const localRe = (tokens) => { const t = (tokens || []).map((s) => String(s).trim().toLowerCase().replace(/[^a-z0-9 ]/g, '')).filter(Boolean); return t.length ? new RegExp('\\b(?:' + t.join('|') + ')\\b') : null; };
+
+  /* ctx: { height(sid) known picture height or 0, dead(sid) tried and no picture, local: ['wlbt', ...], hidden: Set of sids, skip(entry id) -> Set of sids }
+     returns the picks (A to Z) with up to three spares each */
+  function build(cat, ctx) {
+    const ix = index(cat), re = localRe(ctx.local), out = [];
+    for (const e of entries) {
+      const cand = [];
+      for (const k of e.keys) for (const r of ix.byKey.get(k) || []) cand.push({ r, loc: false });
+      if (e.local && re) for (const r of ix.list) if (r.key.startsWith(e.base + ' ') && re.test(String(r.ch.n).toLowerCase().normalize('NFKC'))) cand.push({ r, loc: true });
+      let ok = cand.filter((c) => c.r.cc in CC_RANK && !c.r.fr && !(ctx.hidden && ctx.hidden.has(c.r.ch.s)));
+      const sk = ctx.skip ? ctx.skip(e.id) : null;
+      if (sk && sk.size) { const left = ok.filter((c) => !sk.has(c.r.ch.s)); if (left.length) ok = left; }
+      if (!ok.length) continue;
+      const seen = new Set();
+      ok = ok.filter((c) => (seen.has(c.r.ch.s) ? false : (seen.add(c.r.ch.s), true)));
+      const sc = (c) => {
+        const s = c.r.ch.s, h = ctx.height ? ctx.height(s) : 0, dead = !h && ctx.dead && ctx.dead(s);
+        return [dead ? 1 : 0, CC_RANK[c.r.cc], h ? 0 : 1, c.loc ? 0 : 1, -(h || tagHeight(c.r.ch.n)), c.r.order];
+      };
+      ok.sort((a, b) => { const x = sc(a), y = sc(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; });
+      out.push({ id: e.id, name: e.name, ch: ok[0].r.ch, spares: ok.slice(1, 4).map((c) => c.r.ch) });
+    }
+    return out;
+  }
+  const watch = (picks) => { const s = new Set(); for (const p of picks) { s.add(p.ch.s); for (const x of p.spares) s.add(x.s); } return s; };
+  return { build, watch, entries, tagHeight };
+};
+module.exports.NAMES = NAMES;
