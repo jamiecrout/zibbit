@@ -995,7 +995,7 @@ function renderList() {
     return showMsg(S.catId === ALL ? 'Nothing to show' : 'This group is empty', S.catId === ALL ? 'Every channel in your groups is hidden.' : 'Pick another group from the menu above.');
   }
   const n = S.total.toLocaleString();
-  $('#count').textContent = S.tab === 'top' ? `${n} top channel${S.total === 1 ? '' : 's'}, A to Z` : S.tab === 'favorites' ? `${n} favorite${S.total === 1 ? '' : 's'}`
+  $('#count').textContent = S.tab === 'top' ? `${n} top channel${S.total === 1 ? '' : 's'}, local stations first` : S.tab === 'favorites' ? `${n} favorite${S.total === 1 ? '' : 's'}`
     : q ? `${n}${S.truncated || S.total >= 500 ? '+' : ''} matches in your groups` : `${n} channels${S.hiddenCount ? `, ${S.hiddenCount} hidden` : ''}`;
   $('#grid').hidden = false;
   $('#grid').classList.toggle('editing', S.edit);

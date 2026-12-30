@@ -1,5 +1,5 @@
 'use strict';
-/* "Top channels": the best-known English-language networks, found in each provider's own channel list and kept listed A to Z.
+/* "Top channels": the best-known English-language networks, found in each provider's own channel list and kept listed with the over-the-air networks (ABC, CBS, CW, FOX, NBC) first and the rest A to Z.
  *
  * The networks are the English-language ones from IndieWire's ranking of U.S. channels by 2023 primetime viewers (Nielsen); Spanish-language
  * channels are left out. For each network the provider's channels are searched by cleaned name, and one is chosen:
@@ -41,7 +41,7 @@ module.exports = function toplist(o) {
     const [name, alt] = spec.split('=');
     const keys = new Set([cleanParts(name).k, ...String(alt || '').split(',').map((x) => cleanParts(x.trim()).k)].filter(Boolean));
     return { id: cleanParts(name).k.replace(/ /g, '-') || name.toLowerCase(), name, keys, local, base: cleanParts(name).k };
-  }).sort((a, b) => a.name.replace(/^THE /, '').localeCompare(b.name.replace(/^THE /, ''), 'en', { numeric: true }));
+  }).sort((a, b) => (b.local - a.local) || a.name.replace(/^THE /, '').localeCompare(b.name.replace(/^THE /, ''), 'en', { numeric: true }));
 
   /* a provider's channels by cleaned name, made once per catalog */
   const indexes = new WeakMap();

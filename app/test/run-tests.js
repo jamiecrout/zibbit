@@ -1063,7 +1063,8 @@ async function main() {
       ok(by(l, 'cnn') && by(l, 'cnn').cc !== 'fr' && /CNN HD/.test(by(l, 'cnn').n), 'top channels: a Canadian English feed is allowed and the French one is not');
       ok(!by(l, 'cw'), 'top channels: a name with a # in it is a divider, not a channel');
       ok(!by(l, 'espn'), 'top channels: a French Canadian channel is left out');
-      ok(l.map((x) => x.name).join('|') === l.map((x) => x.name).sort((a, b) => a.replace(/^THE /, '').localeCompare(b.replace(/^THE /, ''), 'en', { numeric: true })).join('|'), 'top channels: A to Z');
+      const nl = (x) => x.name.replace(/^THE /, ''), isL = (x) => ['ABC', 'CBS', 'CW', 'FOX', 'NBC'].includes(x.name);
+      ok(l.map((x) => x.name).join('|') === l.slice().sort((a, b) => (isL(b) - isL(a)) || nl(a).localeCompare(nl(b), 'en', { numeric: true })).map((x) => x.name).join('|') && isL(l[0]), 'top channels: the over-the-air networks first, then A to Z');
       l = bld({}, { 3: 1 });
       ok(by(l, 'tnt').n === 'US| TNT HD', 'top channels: a feed that gave no picture loses to one that has not been tried');
       l = bld({}, {}, ['3']);
