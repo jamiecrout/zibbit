@@ -1048,7 +1048,7 @@ async function main() {
       const srcT = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
       const cp = new Function(srcT.slice(srcT.indexOf('const cleanParts = '), srcT.indexOf('const cleanName = ')) + '; return cleanParts;')();
       const T = require('../toplist')({ cleanParts: cp });
-      const nm = ['US| TNT HD', 'US| TNT FHD', 'UK| TNT Sports 1', 'NBC 3 (WLBT) JACKSON (D)', 'NBC', 'NBC 6 JACKSON, TN WNBJ', 'CA| CBC News Network', 'CA| CNN HD', 'FR| CNN', 'CA| FR| ESPN', 'UK| BBC America', 'US: Lifetime', 'E!'];
+      const nm = ['######## CW ########', 'US| TNT HD', 'US| TNT FHD', 'UK| TNT Sports 1', 'NBC 3 (WLBT) JACKSON (D)', 'NBC', 'NBC 6 JACKSON, TN WNBJ', 'CA| CBC News Network', 'CA| CNN HD', 'FR| CNN', 'CA| FR| ESPN', 'UK| BBC America', 'US: Lifetime', 'E!'];
       const cat = { categories: [{ id: '1', name: 'US| General' }, { id: '2', name: 'UK| General' }, { id: '3', name: 'CA| FR| Quebec' }], channels: nm.map((n, i) => ({ s: String(i + 1), n, c: /^UK\|/.test(n) ? '2' : /^FR\||FR\|/.test(n) ? '3' : '1' })) };
       const bld = (h, d, sk) => T.build(cat, { height: (x) => (h || {})[x] || 0, dead: (x) => !!(d || {})[x], local: ['wlbt'], hidden: new Set(), skip: () => new Set(sk || []) });
       const by = (l, id) => (l.find((x) => x.id === id) || {}).ch;
@@ -1056,12 +1056,13 @@ async function main() {
       ok(by(l, 'tnt') && by(l, 'tnt').n === 'US| TNT FHD', 'top channels: the sharper US feed wins by its name tag');
       ok(by(l, 'nbc') && by(l, 'nbc').n.includes('WLBT'), 'top channels: the local station beats a plain NBC');
       ok(by(l, 'cnn') && by(l, 'cnn').cc !== 'fr' && /CNN HD/.test(by(l, 'cnn').n), 'top channels: a Canadian English feed is allowed and the French one is not');
+      ok(!by(l, 'cw'), 'top channels: a name with a # in it is a divider, not a channel');
       ok(!by(l, 'espn'), 'top channels: a French Canadian channel is left out');
       ok(l.map((x) => x.name).join('|') === l.map((x) => x.name).sort((a, b) => a.replace(/^THE /, '').localeCompare(b.replace(/^THE /, ''), 'en', { numeric: true })).join('|'), 'top channels: A to Z');
-      l = bld({}, { 2: 1 });
+      l = bld({}, { 3: 1 });
       ok(by(l, 'tnt').n === 'US| TNT HD', 'top channels: a feed that gave no picture loses to one that has not been tried');
-      l = bld({}, {}, ['2']);
-      ok(by(l, 'tnt').s === '1', 'top channels: a feed the person moved off is passed over');
+      l = bld({}, {}, ['3']);
+      ok(by(l, 'tnt').s === '2', 'top channels: a feed the person moved off is passed over');
     }
     r = await A('GET', '/api/p/alpha-tv/channels?fav=1');
     ok(!r.j.items.some((c) => c.s === '102'), 'locked: the favorites list leaves them out');

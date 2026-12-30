@@ -50,6 +50,7 @@ module.exports = function toplist(o) {
     const gcc = new Map(), gname = new Map(); for (const c of cat.categories || []) { gcc.set(c.id, cleanParts(c.name).cc); gname.set(c.id, String(c.name || '')); }
     const byKey = new Map(), list = [];
     cat.channels.forEach((ch, order) => {
+      if (String(ch.n).includes('#')) return; // a name with a # in it is a divider or filler line, not a channel
       const p = cleanParts(ch.n), cc = p.cc || gcc.get(ch.c) || '';
       const rec = { ch, key: p.k, cc, order, fr: FRENCH.test(String(ch.n) + ' | ' + (gname.get(ch.c) || '')) };
       list.push(rec);
