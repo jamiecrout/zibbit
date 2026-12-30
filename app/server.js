@@ -3197,8 +3197,11 @@ async function route(req, res) {
     if (c.n++ < 10 && providers.has(b.p) && /^\d+$/.test(String(b.s))) {
       limitNoted.set(key, c);
       const ch = catalogs.get(b.p) && catalogs.get(b.p).byId.get(String(b.s));
+      // which client sent it: profile, the Android app's version (or a browser), how long that page has been open, and which way it was playing
+      const ua = String(req.headers['user-agent'] || ''), am = /ZibbitApp\/([\d.]+)/.exec(ua), pg = Number(b.age);
+      const who = `${uname}, ${am ? 'Android app ' + am[1] + (/ZibbitTV/.test(ua) ? ' (TV)' : '') : 'browser'}${pg >= 0 && pg < 1e7 ? ', page open ' + (pg >= 3600 ? Math.floor(pg / 3600) + ' h ' + Math.floor(pg % 3600 / 60) + ' min' : pg >= 60 ? Math.floor(pg / 60) + ' min' : pg + ' s') : ''}${/^[a-z ]{2,20}$/.test(String(b.k || '')) ? ', ' + b.k : ''}`.replace(/[^\w .,:/()=+-]/g, '');
       const at = new Date().toISOString().replace('T', ' ').slice(0, 19) + 'Z';
-      console.log(`[zibbit] ${at} ${providers.get(b.p).name}: a player reported on channel ${b.s}${ch ? ' (' + dispName(ch.n) + ')' : ''}: ${String(b.why || '').replace(/[^\w .,:/()=+-]/g, '').slice(0, 400)}`);
+      console.log(`[zibbit] ${at} ${providers.get(b.p).name}: a player reported on channel ${b.s}${ch ? ' (' + dispName(ch.n) + ')' : ''}: ${String(b.why || '').replace(/[^\w .,:/()=+-]/g, '').slice(0, 400)} | from ${who}`);
     }
     return json(res, 200, { ok: true });
   }
