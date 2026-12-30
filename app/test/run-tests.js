@@ -134,6 +134,14 @@ function mock() {
       res.on('close', () => ff.kill('SIGKILL'));
       return;
     }
+    if (u.pathname === '/live/u1/p1/9030.ts') { // a slow starter (like a channel that is made up when asked for): nothing for 4 s, then video
+      srv.slowPulls = (srv.slowPulls || 0) + 1;
+      res.writeHead(200, { 'Content-Type': 'video/mp2t' });
+      let ff = null;
+      const t = setTimeout(() => { ff = require('child_process').spawn('ffmpeg', ['-v', 'quiet', '-re', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-c:a', 'aac', '-f', 'mpegts', 'pipe:1'], { stdio: ['ignore', 'pipe', 'ignore'] }); ff.stdout.pipe(res); }, 4000);
+      res.on('close', () => { clearTimeout(t); if (ff) ff.kill('SIGKILL'); });
+      return;
+    }
     if (u.pathname === '/live/u1/p1/9003.ts') { // sends video for a few seconds, then goes silent but keeps the connection open (a provider that has stopped feeding the stream)
       srv.stallPulls = (srv.stallPulls || 0) + 1;
       const ff = require('child_process').spawn('ffmpeg', ['-v', 'quiet', '-re', '-t', '5', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-c:a', 'aac', '-f', 'mpegts', 'pipe:1'], { stdio: ['ignore', 'pipe', 'ignore'] });
@@ -551,6 +559,17 @@ async function main() {
         r = await A('GET', '/live/rewind-tv/9020.m3u8?cid=fl1');
         ok(r.status === 200 && /#EXTM3U/.test(r.t || ''), 'and the next request builds the buffer as soon as the source is back');
         await A('POST', '/api/stop', { p: 'rewind-tv', s: '9020' });
+      }
+      { /* the viewer leaves while a slow channel is still starting: that is not a channel that cannot be buffered, so the next viewer still gets the buffer (no ten-minute flag) */
+        const first = A('GET', '/live/rewind-tv/9030.m3u8?cid=sl1');
+        await sleep(1500);
+        await A('GET', '/live/rewind-tv/9001.m3u8?cid=rw1'); // keeps the channel the recording checks use watched: a stop reaps every buffer nobody is watching
+        await A('POST', '/api/stop', { p: 'rewind-tv', s: '9030' });
+        await first;
+        r = await A('GET', '/live/rewind-tv/9030.m3u8?cid=sl2');
+        ok(r.status === 200 && /9030\/s\d+\.ts\?cid=sl2/.test(r.t || ''), 'a viewer who leaves while the channel is still starting does not send the next viewer to the unbuffered stream');
+        await A('GET', '/live/rewind-tv/9001.m3u8?cid=rw1');
+        await A('POST', '/api/stop', { p: 'rewind-tv', s: '9030' });
       }
       { /* recording: a copy of the buffer that keeps growing, turned into an MP4 when stopped, visible only to the profile that made it */
         await sleep(5000); // let the buffer fill a little

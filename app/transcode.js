@@ -203,7 +203,7 @@ function open(key, input, opts) {
     job.ready = new Promise((resolve, reject) => {
       const t0 = Date.now(), need = opts && opts.capture ? 1 : NEED_SEGMENTS; // the capture's source may list one segment at a time, ten seconds apart: the first is enough to start playing
       const tick = () => {
-        if (job.dead) return reject(Object.assign(new Error(explain(job.err)), { detail: whole(job) }));
+        if (job.dead) return reject(Object.assign(new Error(explain(job.err)), { detail: whole(job), reaped: !!job.reaped })); // reaped: the server itself closed it because nobody was watching any more
         if (job.appended ? newestN(dir) >= job.baseN + need : segmentCount(dir) >= need) { job.started = true; return resolve(job); }
         if (Date.now() - t0 > (opts && opts.capture ? CAPTURE_START_MS : START_MS)) { stop(job, job.appended); return reject(Object.assign(new Error(explain(job.err) || 'the stream did not start sending video in time'), { detail: whole(job) })); }
         setTimeout(tick, 250);
@@ -337,7 +337,7 @@ function get(key) { return jobs.get(key); }
 function finish(job) { if (job.finished) return; job.finished = true; if (job.onEnd) { try { job.onEnd(); } catch { /* best effort */ } } }
 /* is a running buffer (or one waiting to carry on) using this folder? */
 function inUse(dir) { for (const j of jobs.values()) if (j.dir === dir && !j.dead) return true; for (const c of carry.values()) if (c.dir === dir) return true; return false; }
-function stop(job, keep, why) { if (why && !job.dead) { try { note(job, 'closed', Math.round((Date.now() - (job.t0 || Date.now())) / 1000), { buf: bufferedSeconds(job), why }); } catch { /* diagnostics only */ } } if (keep && job.keepSec > 0 && newestN(job.dir) >= 0) carry.set(job.key, { dir: job.dir, floor: job.floor, dbase: job.dbase || 0, at: Date.now() }); if (!job.dead && !(keep && job.keepSec > 0)) markEnd(job); job.dead = true; finish(job); try { job.proc && job.proc.kill('SIGKILL'); } catch { /* gone */ } if (jobs.get(job.key) === job) jobs.delete(job.key); }
+function stop(job, keep, why) { if (why && !job.dead) job.reaped = true; if (why && !job.dead) { try { note(job, 'closed', Math.round((Date.now() - (job.t0 || Date.now())) / 1000), { buf: bufferedSeconds(job), why }); } catch { /* diagnostics only */ } } if (keep && job.keepSec > 0 && newestN(job.dir) >= 0) carry.set(job.key, { dir: job.dir, floor: job.floor, dbase: job.dbase || 0, at: Date.now() }); if (!job.dead && !(keep && job.keepSec > 0)) markEnd(job); job.dead = true; finish(job); try { job.proc && job.proc.kill('SIGKILL'); } catch { /* gone */ } if (jobs.get(job.key) === job) jobs.delete(job.key); }
 /* Stops every job for which `keep(job)` is false. */
 function reap(keep, why) { let n = 0; for (const j of [...jobs.values()]) if (!keep(j)) { stop(j, false, why); n++; } return n; }
 function stopAll() { return reap(() => false); }

@@ -3103,6 +3103,10 @@ async function route(req, res) {
           console.log(`[zibbit] ${p.name}: channel ${m[2]}: its source is not answering (${String(e.message || '').slice(0, 80).replace(/https?:\/\/\S+/g, '…')}); the buffer is tried again on the next request`);
           return json(res, 503, { error: 'The source is not answering yet.' });
         }
+        if (e && e.reaped) { // the viewer left while the buffer was still starting and the server closed it: nothing is wrong with the channel, so it is not flagged and the next viewer gets the buffer
+          console.log(`[zibbit] ${p.name}: channel ${m[2]}: the viewer left before the buffer had started; the channel is not marked, the buffer is tried again on the next request`);
+          return json(res, 503, { error: 'The viewer left before the stream started.' });
+        }
         if (useRewind && !fixAudio) { // the buffer could not start: this channel plays directly, as it always did, and is not tried again for a while
           rewindBad.set(rwKey, Date.now() + 600000);
           console.log(`[zibbit] ${p.name}: channel ${m[2]} could not be buffered for rewind (${String(e.message || '').slice(0, 80).replace(/https?:\/\/\S+/g, '…')}); playing it directly${e.detail ? ' | ffmpeg said: ' + String(e.detail).replace(/https?:\/\/\S+/g, '…').replace(/\s+/g, ' ').slice(-300) : ''}`);
