@@ -2022,6 +2022,7 @@ async function loadProviderData(pid, tab) {
   S.sel = new Set(S.enabled);
   const saved = store.get(`dock.cat.${pid}`);
   S.catId = !S.enabled.length ? null : saved === ALL || S.enabled.includes(saved) ? saved : ALL; // nothing chosen yet shows everything
+  $('#tabTop').hidden = !(b.top > 0);
   buildManage();
   updateGroupBtn();
   setTab(tab || (S.enabled.length ? 'channels' : 'manage'));
