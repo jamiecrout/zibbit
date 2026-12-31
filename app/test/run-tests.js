@@ -1038,6 +1038,53 @@ async function main() {
     ok(r.j.locked === true && r.j.items.length === 0, 'locked: a locked group shows no channels');
     r = await A('GET', '/api/p/alpha-tv/channels?q=beta&scope=all');
     ok(r.j.items.length === 0, 'locked: search does not find them either');
+    { // Official logos
+      const srcL = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+      const cpL = new Function(srcL.slice(srcL.indexOf('const cleanParts = '), srcL.indexOf('const cleanName = ')) + '; return cleanParts;')();
+      const csL = new Function('return ' + /const callSigns = (\(n\) => \{[\s\S]*?\});\n/.exec(srcL)[1])();
+      const Lg = require('../logos')({ cleanParts: cpL, callSigns: csL, configDir: os.tmpdir(), log: () => {} });
+      const chs = [
+        { id: 'TVLand.us', name: 'TV Land', alt_names: [], country: 'US' }, { id: 'SmithsonianChannel.us', name: 'Smithsonian Channel', alt_names: [], country: 'US' },
+        { id: 'SmithsonianChannel.uk', name: 'Smithsonian Channel', alt_names: [], country: 'UK' }, { id: 'BBCOne.uk', name: 'BBC One', alt_names: [], country: 'UK' },
+        { id: 'ABC.us', name: 'ABC', alt_names: [], country: 'US' }, { id: 'Local.us', name: 'Some Local', alt_names: ['ABC'], country: 'US' },
+        { id: 'NBC.us', name: 'NBC', alt_names: [], country: 'US' }, { id: 'FoxNews.us', name: 'Fox News Channel', alt_names: ['Fox News'], country: 'US' }, { id: 'FOX.us', name: 'FOX', alt_names: [], country: 'US' },
+        { id: 'Cartoons.us', name: 'Cartoons', alt_names: [], country: 'US' }, { id: 'Cartoons.ca', name: 'Cartoons', alt_names: [], country: 'CA' }, { id: 'NoLogo.us', name: 'No Logo', alt_names: [], country: 'US' }, { id: 'TF1.fr', name: 'TF1', alt_names: [], country: 'FR' },
+      ];
+      const lgs = [
+        { channel: 'TVLand.us', feed: null, in_use: true, tags: [], width: 512, height: 177, format: 'PNG', url: 'https://x/tvland.png' },
+        { channel: 'SmithsonianChannel.us', feed: null, in_use: true, tags: [], width: 500, format: 'PNG', url: 'https://x/smith-us.png' },
+        { channel: 'SmithsonianChannel.uk', feed: null, in_use: true, tags: [], width: 500, format: 'PNG', url: 'https://x/smith-uk.png' },
+        { channel: 'BBCOne.uk', feed: null, in_use: true, tags: [], width: 500, format: 'SVG', url: 'https://x/bbc1.svg' },
+        { channel: 'BBCOne.uk', feed: 'Wales', in_use: true, tags: [], width: 900, format: 'PNG', url: 'https://x/bbc1-wales.png' },
+        { channel: 'ABC.us', feed: null, in_use: true, tags: [], width: 500, format: 'PNG', url: 'https://x/abc.png' },
+        { channel: 'ABC.us', feed: null, in_use: true, tags: [], width: 500, format: 'JPEG', url: 'https://x/abc.jpg' },
+        { channel: 'Local.us', feed: null, in_use: true, tags: [], width: 500, format: 'PNG', url: 'https://x/local.png' },
+        { channel: 'NBC.us', feed: null, in_use: true, tags: [], width: 500, format: 'PNG', url: 'https://x/nbc.png' },
+        { channel: 'FoxNews.us', feed: null, in_use: true, tags: [], width: 500, format: 'PNG', url: 'https://x/foxnews.png' },
+        { channel: 'FOX.us', feed: null, in_use: true, tags: [], width: 500, format: 'PNG', url: 'https://x/fox.png' },
+        { channel: 'Cartoons.us', feed: null, in_use: true, tags: [], width: 500, format: 'PNG', url: 'https://x/cartoons-us.png' },
+        { channel: 'Cartoons.ca', feed: null, in_use: true, tags: [], width: 500, format: 'PNG', url: 'https://x/cartoons-ca.png' },
+        { channel: 'TF1.fr', feed: null, in_use: true, tags: [], width: 500, format: 'PNG', url: 'https://x/tf1.png' },
+      ];
+      Lg.use(Lg.build(chs, lgs));
+      ok(Lg.match('US: TV LAND HD', '') === 'https://x/tvland.png', 'logos: a provider name is matched without prefix and quality tag');
+      ok(Lg.match('TV: SMITHSONIAN CHANNEL', '') === 'https://x/smith-us.png', 'logos: a list-type prefix (TV:) is not taken for a country, the US entry is used');
+      ok(Lg.match('UK| Smithsonian Channel', '') === 'https://x/smith-uk.png', 'logos: a country prefix picks that country\'s entry');
+      ok(Lg.match('Smithsonian Channel', 'UK| Documentary') === 'https://x/smith-uk.png', 'logos: so does the group\'s prefix');
+      ok(Lg.match('FR| Smithsonian Channel', '') === '', 'logos: a country with no entry gets none rather than another country\'s');
+      ok(Lg.match('BBC One HD', 'UK| General') === 'https://x/bbc1.svg', 'logos: the channel\'s own logo wins over a regional feed\'s');
+      ok(Lg.match('ABC', '') === 'https://x/abc.png', 'logos: a see-through format beats JPEG, and the channel\'s own name beats another channel\'s other name');
+      ok(Lg.match('Cartoons', '') === 'https://x/cartoons-us.png' && Lg.match('Cartoons', 'CA| Kids') === 'https://x/cartoons-ca.png', 'logos: with no country the US entry, with one that country\'s');
+      ok(Lg.match('NBC 21 JACKSON MS (WLBT)', '') === 'https://x/nbc.png' && Lg.match('ABC 3 MOBILE AL (WEAR)', '') === 'https://x/abc.png', 'logos: a local station shows its network\'s logo');
+      ok(Lg.match('FOX NEWS', '') === 'https://x/foxnews.png' && Lg.match('FOX SPORTS 1', '') === '', 'logos: a channel that only starts with a network\'s name is not that network');
+      ok(Lg.match('Totally Unknown Channel', '') === '' && Lg.match('No Logo', '') === '', 'logos: an unknown channel, or one with no logo, keeps the provider\'s');
+      const lot = [];
+      for (let i = 0; i < 10; i++) lot.push({ s: String(i), n: 'Show ' + i, c: 'Sling', i: 'https://sling/group.png' });
+      lot.push({ s: '90', n: 'Own Channel', c: 'Sling', i: 'https://sling/own.png' }, { s: '91', n: 'TV Land', c: 'Sling', i: 'https://sling/group.png' });
+      ok(Lg.resolve(lot, lot[0], true).url === '' && Lg.resolve(lot, lot[10], true).url === 'https://sling/own.png', 'logos: a logo on many differently named channels is a group logo and is left out');
+      ok(Lg.resolve(lot, lot[11], true).url === 'https://x/tvland.png' && Lg.resolve(lot, lot[11], true).official, 'logos: an official logo replaces a group logo');
+      ok(Lg.resolve(lot, lot[11], false).url === 'https://sling/group.png', 'logos: with the setting off the provider\'s logo is untouched');
+    }
     { // Top channels
       r = await A('GET', '/api/p/alpha-tv/channels?top=1');
       ok(r.status === 200 && Array.isArray(r.j.items), 'top channels: the list answers');

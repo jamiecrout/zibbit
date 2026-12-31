@@ -7,6 +7,14 @@ New changes go under **Unreleased** until a release is tagged.
 ## Unreleased
 
 Added
+- **Official channel logos.** A channel whose name and country match an entry in the iptv-org channel database shows that
+  channel's own logo instead of the one in the provider's playlist, in every group and for every provider; a local
+  station of ABC, CBS, CW, FOX or NBC shows its network's. A provider logo that sits on many differently named
+  channels (a streaming service's, say) is left out, so initials show unless an official logo is known. Matching is
+  strict: no fuzzy guesses, and a logo is used only when one clear match remains. The catalog is downloaded in the
+  background and kept for a week, and each logo is kept on the server the first time it is shown, falling back to the
+  provider's if it can't be fetched. The setting `officialLogos` turns it off. The log says how many of each provider's
+  channels got one.
 - **Top channels.** A list under Favorites (the first entry in the web group list) of the best-known English-language
   networks, one feed each: ABC, CBS, CW, FOX and NBC first, then A to Z. For each network it takes the provider's own
   channel, preferring US (then UK and English Canadian) feeds, one that shows a picture, a local station for the broadcast

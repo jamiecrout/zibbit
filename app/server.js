@@ -828,6 +828,9 @@ const topPicks = (p, cat, hidden) => { const st = topState(p.id); return topList
 const guideName = (n) => String(n == null ? '' : n); // the name exactly as written, nothing folded or stripped: "DE: THE OFFICE ᴿᴬᵂ" is not "THE OFFICE", and "Zeta" is not "ZETA"
 // US station call signs (WLS, WGBA, KERA): a last-resort way to line a local channel up with a guide id such as wlsdt.us
 const callSigns = (n) => { const out = []; const re = /(?:^|[^A-Z0-9])([WK][A-Z]{2,3})(?:-?(?:TV|DT\d?|HD))?(?![A-Z0-9])/g, u = String(n || '').normalize('NFKC').toUpperCase(); let m; while ((m = re.exec(u))) out.push(m[1].toLowerCase()); return out; };
+/* official channel logos in place of a provider's group logos (app/logos.js); the catalog is fetched in the background and kept under /config/cache */
+const logos = require('./logos')({ cleanParts, callSigns, configDir: CONFIG_DIR, log: (m) => console.log(`[zibbit] ${new Date().toISOString().replace('T', ' ').slice(0, 19)}Z ${m}`) });
+const officialLogosOn = () => FILE_SETTINGS.officialLogos !== false;
 const guideCall = (id) => { const m = /^([wk][a-z]{2,3})(?:dt\d?|tv|hd|lp|cd)?\.us$/.exec(id); return m ? m[1] : ''; };
 const attr = (head, name) => { const m = new RegExp('\\b' + name + '="([^"]*)"').exec(head); return m ? m[1] : ''; };
 
@@ -956,6 +959,17 @@ async function topWatch() {
 }
 setTimeout(() => topWatch().catch(() => {}), 600000).unref();
 setInterval(() => topWatch().catch(() => {}), 1800000).unref();
+/* official logos: load (or download) the catalog shortly after start, look again twice a day, and say how many channels each provider got one */
+function logoReport() {
+  for (const p of providers.values()) {
+    const cat = catalogs.get(p.id); if (!cat || !cat.channels || !cat.channels.length) continue;
+    const st = logos.stats(cat.channels);
+    console.log(`[zibbit] ${new Date().toISOString().replace('T', ' ').slice(0, 19)}Z Logos: ${p.name}: ${st.official} of ${st.total} channels show an official logo; ${st.dropped} provider group logos left out`);
+  }
+}
+async function logoWatch() { if (!officialLogosOn()) return; if (await logos.load(UA)) setTimeout(logoReport, 60000).unref(); }
+setTimeout(() => logoWatch().catch(() => {}), 15000).unref();
+setInterval(() => logoWatch().catch(() => {}), 12 * 3600000).unref();
 
 /* A Tablo's own listings, in the same shape as an XMLTV source. Channels are matched by the Tablo's channel identifier. */
 async function readTabloGuide(p, want) {
@@ -1522,6 +1536,46 @@ function feedNote(meta, what, always) {
 
 let segAltUsed = 0;
 const refused = new Map(); // provider|channel -> { until, status }: when a 403 or 429 was last seen
+/* An official logo is fetched once and kept in /config/cache/logos; if it cannot be fetched, the provider's own logo (named in the token) is shown instead. */
+const logoDir = path.join(CONFIG_DIR, 'cache', 'logos');
+const logoBusy = new Map(), logoFailed = new Map();
+async function logoFile(url) {
+  const base = path.join(logoDir, crypto.createHash('sha1').update(url).digest('hex'));
+  try { const type = fs.readFileSync(base + '.type', 'utf8'); if (fs.existsSync(base + '.img')) return { f: base + '.img', type }; } catch { /* not kept yet */ }
+  if (Date.now() - (logoFailed.get(url) || 0) < 3600000) return null;
+  let job = logoBusy.get(url);
+  if (!job) {
+    job = (async () => {
+      try {
+        const r = await fetch(url, { headers: { 'User-Agent': UA }, redirect: 'follow', signal: AbortSignal.timeout(15000) });
+        const type = (r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        if (!r.ok || !/^image\//.test(type)) throw new Error(`HTTP ${r.status}${type ? ' ' + type : ''}`);
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (!buf.length || buf.length > 3e6) throw new Error(`${buf.length} bytes`);
+        fs.mkdirSync(logoDir, { recursive: true });
+        fs.writeFileSync(base + '.img', buf); fs.writeFileSync(base + '.type', type);
+        return { f: base + '.img', type };
+      } catch (e) {
+        logoFailed.set(url, Date.now()); if (logoFailed.size > 2000) logoFailed.clear();
+        let h = '?'; try { h = new URL(url).host; } catch { /* odd address */ }
+        console.log(`[zibbit] Logos: ${h} would not give a logo (${cleanErr(e)}); the provider's logo is shown`);
+        return null;
+      } finally { logoBusy.delete(url); }
+    })();
+    logoBusy.set(url, job);
+  }
+  return job;
+}
+async function serveLogo(req, res, t) {
+  const got = await logoFile(t.u);
+  if (!got) {
+    if (t.fb && /^https?:\/\//i.test(t.fb)) return pipeUpstream(req, res, t.fb, { p: t.p, k: 'icon' });
+    res.writeHead(404); return res.end();
+  }
+  res.writeHead(200, { 'Content-Type': got.type, 'Cache-Control': 'public, max-age=2592000' });
+  fs.createReadStream(got.f).on('error', () => res.destroy()).pipe(res);
+}
+
 async function pipeUpstream(req, res, url, meta) {
   const ac = new AbortController();
   const ss = meta.s && meta.k !== 'ingest' ? sess(meta.p, meta.s, meta.u, meta.c) : null; // the server's own buffer reading is not a viewer
@@ -1776,7 +1830,18 @@ const applyOrder = (list, ids) => {
   return placed.concat(list.filter((c) => !pos.has(c.s)));
 };
 const ALL_GROUPS = '__all__'; // the "All channels" view: every ticked group together
-const slim = (p, ch) => { const o = { s: ch.s, n: dispName(ch.n), c: ch.c, i: iconPath(p.id, ch.i) }; const r = scan.height(p.id, ch.s); if (r) o.r = r; return o; }; // r: picture height in pixels, when known
+/* the logo for a channel: the official one (kept on this server once fetched; the provider's is the fallback), else the provider's, else none when the provider's is a group logo */
+const logoMemo = new WeakMap(); // not kept on the channel itself: the channel list is saved to disk
+const logoIcon = (p, ch) => {
+  const cat = catalogs.get(p.id);
+  if (!cat || !cat.channels) return iconPath(p.id, ch.i);
+  let m = logoMemo.get(ch);
+  if (!m || m.v !== logos.version() || m.on !== officialLogosOn()) logoMemo.set(ch, (m = { v: logos.version(), on: officialLogosOn(), r: logos.resolve(cat.channels, ch, officialLogosOn()) }));
+  const r = m.r;
+  if (!r.url) return '';
+  return r.official ? '/x/' + seal({ u: r.url, p: p.id, k: 'logo', fb: ch.i || undefined }, true) : iconPath(p.id, r.url);
+};
+const slim = (p, ch) => { const o = { s: ch.s, n: dispName(ch.n), c: ch.c, i: logoIcon(p, ch) }; const r = scan.height(p.id, ch.s); if (r) o.r = r; return o; }; // r: picture height in pixels, when known
 
 /* ---------- adult-content lock: who is unlocked, and which groups are held back ---------- */
 const devKey = (req) => { const m = /(?:^|;\s*)dock_session=([^;]+)/.exec(req.headers.cookie || ''); return m ? crypto.createHash('sha256').update(m[1]).digest('hex').slice(0, 32) : ''; };
@@ -2714,6 +2779,7 @@ async function handleAdmin(req, res, user, url) {
       epgNameMatch: f.epgNameMatch !== false,
       epgCleanNames: Array.isArray(f.epgCleanNames) ? f.epgCleanNames : ['*'],
       topLocal: Array.isArray(f.topLocal) ? f.topLocal : [],
+      officialLogos: f.officialLogos !== false,
       epgProviderFallback: f.epgProviderFallback === true,
       linksPublic: f.linksPublic === true,
       convertEac3Audio: f.convertEac3Audio !== false,
@@ -2742,6 +2808,7 @@ async function handleAdmin(req, res, user, url) {
     }
     if ('stripSuperscripts' in b) s0.stripSuperscripts = !!b.stripSuperscripts;
     if ('epgNameMatch' in b) s0.epgNameMatch = !!b.epgNameMatch;
+    if ('officialLogos' in b) s0.officialLogos = b.officialLogos !== false && b.officialLogos !== 'false';
     if ('topLocal' in b) s0.topLocal = (Array.isArray(b.topLocal) ? b.topLocal : String(b.topLocal || '').split(/[,\n]/)).map((x) => String(x).trim()).filter(Boolean).slice(0, 30);
     if ('epgCleanNames' in b) s0.epgCleanNames = (Array.isArray(b.epgCleanNames) ? b.epgCleanNames : String(b.epgCleanNames || '').split(/[,\n]/)).map((x) => String(x).trim()).filter(Boolean).slice(0, 50);
     if ('epgProviderFallback' in b) s0.epgProviderFallback = !!b.epgProviderFallback;
@@ -3034,7 +3101,8 @@ async function route(req, res) {
     if (t && t.f && !l) { res.writeHead(404); return res.end('not listed (any more)'); }
     if (!t || !(l || (t.u && /^https?:\/\//i.test(t.u)))) { res.writeHead(400); return res.end('bad token'); }
     if (!link && t.s && evicted.has([uname, t.c || '', t.p].join('|'))) return json(res, 410, { error: 'taken over' });
-    if (ADULT_ON && user && t.k !== 'icon') unlocks.touch(devKey(req), user.name);
+    if (ADULT_ON && user && t.k !== 'icon' && t.k !== 'logo') unlocks.touch(devKey(req), user.name);
+    if (t.k === 'logo') return serveLogo(req, res, t);
     return pipeUpstream(req, res, l ? l[0] : t.u, { p: t.p, s: t.s, k: l ? undefined : t.k, c: t.c, u: uname, lt: link ? lt : undefined, alts: l ? l.slice(1) : undefined });
   }
 
