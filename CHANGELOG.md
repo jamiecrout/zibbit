@@ -7,6 +7,17 @@ New changes go under **Unreleased** until a release is tagged.
 ## Unreleased
 
 Added
+- **Top channels.** A list under Favorites (the first entry in the web group list) of the best-known English-language
+  networks, one feed each: ABC, CBS, CW, FOX and NBC first, then A to Z. For each network it takes the provider's own
+  channel, preferring US (then UK and English Canadian) feeds, one that shows a picture, a local station for the broadcast
+  networks (the `topLocal` setting, nearest first), then the sharpest. **Choose another feed** lists every feed the provider
+  has for that network. Picks are looked at again each week and a swap is logged.
+- **Picture size.** A background scan, polite and only on idle providers, remembers each channel's picture size (a player's
+  own measurement corrects it) and shows a badge.
+- **Play the last channel on start** (TV Settings, off by default). It plays in the guide, on the group the channel was
+  last watched from, and skips locked channels.
+- **Faster scrolling.** Holding Up or Down in the guide speeds up the longer it is held; a tap is still one row. When the
+  last channel starts by itself, the guide opens on it.
 - **One search for channels and shows.** Search finds channels by name and the channels that have a show on right now, in
   separate blocks for each provider. Closer matches come first, and accents, "&" and a leading "The" no longer get in the way.
 - **Find** on the full screen menu and the guide's channel menu opens that search pre-filled with the program that is on,
@@ -19,6 +30,11 @@ Added
   from the home network unless you allow outside use, and can be removed under Admin settings, Security.
 - **Refresh guide** next to Refresh channel list (web Manage, and the TV's settings menu): downloads a provider's program
   guide again now instead of waiting for the refresh interval. If the download fails, the guide you had is kept.
+
+Fixed
+- A viewer who left while a slow channel was still starting no longer marks the channel as unbufferable for ten minutes.
+- A frozen picture is started again from scratch after 10 seconds, landing at live; rewind plays no part in recovery.
+- A stream restart picks up where it stopped instead of replaying video already watched.
 
 Changed
 - The web and TV pages and their scripts are now checked with the server on every load (a short "not changed" answer when nothing is new), so an

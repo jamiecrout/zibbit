@@ -15,6 +15,10 @@ Lost a device? **Sign out everywhere** in Settings ends every other sign-in for 
 - The group drop-down lists your groups. **Reorder** puts them in the order you like.
 - **Search** looks across your groups.
 - Tap the star on a channel to add it to **Favorites**. The newest favorite comes first.
+- **Top channels** is the first entry in the web group list and sits just under Favorites on the big screen. It
+  holds the best-known English-language networks from the provider, one feed each: ABC, CBS, CW, FOX and NBC first, then
+  the rest A to Z. If a feed is wrong, use **Choose another feed** (hold OK on the big screen, ⇄ on the web) and pick from
+  every feed the provider has for that network. It prefers US feeds, then a feed that shows a picture, then the sharpest.
 
 ## The guide
 

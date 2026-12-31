@@ -68,6 +68,7 @@ else.
 | `epg` | `{ "<provider id>": ["guide address", ...] }` | none |
 | `epgRefreshHours` | How often guides refresh. | 12 |
 | `epgNameMatch` | Match guide data by the channel's name, as the provider gives it, when there is no guide id. | on |
+| `topLocal` | Call signs and towns for the local stations in Top channels, nearest first (for example `wlbt`, `hattiesburg`, `meridian`). A provider's ABC, CBS, CW, FOX and NBC use the first one it has. Not in Admin settings yet; set it with `PUT /api/admin/settings`. | none |
 | `trustIpHeader` | Header your reverse proxy sets to the real visitor address. | none |
 | `lockUserFails` | Wrong passwords per person and address before lockout. | 5 |
 | `lockIpFails` | Wrong passwords from one address in total before lockout. | 20 |
