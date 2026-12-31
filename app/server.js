@@ -964,7 +964,7 @@ function logoReport() {
   for (const p of providers.values()) {
     const cat = catalogs.get(p.id); if (!cat || !cat.channels || !cat.channels.length) continue;
     const st = logos.stats(cat.channels, (ch) => logoExtra(cat, ch));
-    console.log(`[zibbit] ${new Date().toISOString().replace('T', ' ').slice(0, 19)}Z Logos: ${p.name}: ${st.official} of ${st.total} channels show an official logo (${st.tv} from tv-logos, ${st.official - st.tv} from iptv-org); ${st.shown} of those found by the name as shown; ${st.dropped} provider group logos left out`);
+    console.log(`[zibbit] ${new Date().toISOString().replace('T', ' ').slice(0, 19)}Z Logos: ${p.name}: ${st.official} of ${st.total} channels show an official logo (${st.tv} from tv-logos, ${st.official - st.tv} from iptv-org); ${st.shown} of those found by the name as shown; ${st.dropped} more keep a provider group logo`);
   }
 }
 async function logoWatch() { if (!officialLogosOn()) return; if (await logos.load(UA)) setTimeout(logoReport, 60000).unref(); }
@@ -1845,7 +1845,7 @@ const applyOrder = (list, ids) => {
   return placed.concat(list.filter((c) => !pos.has(c.s)));
 };
 const ALL_GROUPS = '__all__'; // the "All channels" view: every ticked group together
-/* the logo for a channel: the official one (kept on this server once fetched; the provider's is the fallback), else the provider's, else none when the provider's is a group logo */
+/* the logo for a channel: the official one (kept on this server once fetched; the provider's is the fallback), else the provider's*/
 const logoMemo = new WeakMap(); // not kept on the channel itself: the channel list is saved to disk
 const groupNames = new WeakMap();
 const logoExtra = (cat, ch) => {

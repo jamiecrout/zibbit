@@ -1110,7 +1110,7 @@ async function main() {
       const lot = [];
       for (let i = 0; i < 10; i++) lot.push({ s: String(i), n: 'Show ' + i, c: 'Sling', i: 'https://sling/group.png' });
       lot.push({ s: '90', n: 'Own Channel', c: 'Sling', i: 'https://sling/own.png' }, { s: '91', n: 'TV Land', c: 'Sling', i: 'https://sling/group.png' });
-      ok(Lg.resolve(lot, lot[0], true).url === '' && Lg.resolve(lot, lot[10], true).url === 'https://sling/own.png', 'logos: a logo on many differently named channels is a group logo and is left out');
+      ok(Lg.resolve(lot, lot[0], true).url === lot[0].i && !Lg.resolve(lot, lot[0], true).official && Lg.resolve(lot, lot[10], true).url === 'https://sling/own.png', 'logos: with no official match the provider\'s logo stays, a group logo too');
       ok(Lg.resolve(lot, lot[11], true).url === 'https://x/tvland.png' && Lg.resolve(lot, lot[11], true).official, 'logos: an official logo replaces a group logo');
       ok(Lg.resolve(lot, lot[11], false).url === 'https://sling/group.png', 'logos: with the setting off the provider\'s logo is untouched');
     }

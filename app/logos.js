@@ -13,7 +13,7 @@
  *  - with a country: only an entry from that country counts; without: the one entry for the name if there is exactly one, else the single US one;
  *  - two different logos left after that = no match, the provider's logo stays;
  *  - a local station of a US broadcast network ("NBC 21 JACKSON MS (WLBT)", "ABC 3 ...") shows its network's logo;
- *  - a provider logo that sits on many differently named channels is a group logo: it is dropped (initials show) unless the channel has an official one. */
+ *  - a channel with no official match keeps the logo its provider sent (a group logo included). */
 const fs = require('fs');
 const path = require('path');
 
@@ -164,18 +164,17 @@ module.exports = function ({ cleanParts, callSigns, configDir, log }) {
     return s;
   }
 
-  /* what to show for a channel: { url, official } where url is '' when the provider's logo is a group logo and nothing official is known */
+  /* what to show for a channel: { url, official } where nothing official is known the provider's own logo is kept, group logo or not */
   function resolve(channels, ch, on, x) {
     if (on !== false) {
       const g = (x && x.g) || ch.c;
       const u = match(ch.n, g) || (x && x.n && x.n !== ch.n ? match(x.n, g) : ''); // x.n: the name as shown (the provider's own tags trimmed off)
       if (u) return { url: u, official: true };
-      if (ch.i && shared(channels).has(ch.i)) return { url: '', official: false };
     }
     return { url: ch.i || '', official: false };
   }
 
-  /* how many of a provider's channels got an official logo, and how many group logos were dropped */
+  /* how many of a provider's channels got an official logo, and how many are left with a provider group logo */
   function stats(channels, xOf) {
     let off = 0, drop = 0, tv = 0, shown = 0;
     const sh = shared(channels);
