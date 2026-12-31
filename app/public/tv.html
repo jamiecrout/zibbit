@@ -1876,7 +1876,10 @@ async function topChoose(pid, it) {
   const keep = S.sel;
   const apply = async (to, msg) => {
     try { await send(`/api/p/${pid}/top-pick`, { s: it.s, to }, 'POST'); } catch { return toast('Couldn’t save that change'); }
-    await select(keep); toast(msg);
+    const at = { i: G.i, top: G.top, gt: G.gt }; // the reload starts at the top of the list; the swapped feed took this row's place, so stay on it
+    await select(keep);
+    if (S.sel === keep && S.items.length) { G.i = Math.min(at.i, S.items.length - 1); G.top = at.top; G.gt = at.gt; renderGuide(); }
+    toast(msg);
   };
   if (j.pinned) m.row('Go back to the automatic pick', () => apply('', 'Back to the automatic pick.'));
   for (const o of j.items) m.row(`${o.cur ? '✓  ' : ''}${o.n}${o.r ? `  ·  ${o.r}p` : ''}${o.g ? `  ·  ${o.g}` : ''}`, () => o.cur ? null : apply(o.s, 'Switched.'));
