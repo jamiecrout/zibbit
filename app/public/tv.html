@@ -1834,10 +1834,7 @@ function channelMenu() {
     const on = await toggleFav(pid, it.s);
     if (on === false && S.sel.k === 'fav') { S.items = S.items.filter((x) => x.s !== it.s); S.total--; G.i = Math.min(G.i, Math.max(0, S.items.length - 1)); if (!S.items.length) gmsg('No favorites yet', 'Hold OK on a channel to add one.'); updateToolbar(); renderGuide(); }
   });
-  if (S.sel.k === 'top') m.row('Use another feed for this', async () => {
-    try { await send(`/api/p/${pid}/top-skip`, { s: it.s }, 'POST'); } catch { return toast('Couldn’t save that change'); }
-    const keep = S.sel; await select(keep); toast('Switched to the next best feed.');
-  });
+  if (S.sel.k === 'top') m.row('Choose another feed…', () => topChoose(pid, it));
   if (S.sel.k === 'fav' || S.sel.k === 'grp') {
     m.row('Reorder', () => startCarry({ kind: 'chan' }));
     if (S.sel.k === 'grp') m.row('Hide this channel', async () => {
@@ -1848,6 +1845,21 @@ function channelMenu() {
       updateToolbar(); renderGuide(); toast('Hidden. Bring it back from the phone or computer page.');
     });
   }
+  m.finish();
+}
+/* Top channels: every feed the provider has for this network, to pick from by hand */
+async function topChoose(pid, it) {
+  let j;
+  try { j = await api(`/api/p/${pid}/top-options?s=${encodeURIComponent(it.s)}`); } catch { return toast('Couldn’t load the choices'); }
+  const m = listMenu(`${j.name}: choose a feed`);
+  const keep = S.sel;
+  const apply = async (to, msg) => {
+    try { await send(`/api/p/${pid}/top-pick`, { s: it.s, to }, 'POST'); } catch { return toast('Couldn’t save that change'); }
+    await select(keep); toast(msg);
+  };
+  if (j.pinned) m.row('Go back to the automatic pick', () => apply('', 'Back to the automatic pick.'));
+  for (const o of j.items) m.row(`${o.cur ? '✓  ' : ''}${o.n}${o.r ? `  ·  ${o.r}p` : ''}${o.g ? `  ·  ${o.g}` : ''}`, () => o.cur ? null : apply(o.s, 'Switched.'));
+  if (!j.items.length) m.row('No other feeds found', () => null);
   m.finish();
 }
 function groupMenu(n) {

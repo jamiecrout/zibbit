@@ -1043,18 +1043,20 @@ async function main() {
       ok(r.status === 200 && Array.isArray(r.j.items), 'top channels: the list answers');
       r = await A('GET', '/api/p/alpha-tv/bootstrap');
       ok(typeof r.j.top === 'number', 'top channels: bootstrap says how many there are');
-      r = await A('POST', '/api/p/alpha-tv/top-skip', { s: 'nope' });
-      ok(r.status === 404, 'top channels: moving off a channel that is not a pick is refused');
+      r = await A('POST', '/api/p/alpha-tv/top-pick', { s: 'nope', to: '101' });
+      ok(r.status === 404, 'top channels: choosing a feed for a channel that is not a pick is refused');
+      r = await A('GET', '/api/p/alpha-tv/top-options?s=nope');
+      ok(r.status === 404, 'top channels: so is asking for its choices');
       const srcT = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
       const cp = new Function(srcT.slice(srcT.indexOf('const cleanParts = '), srcT.indexOf('const cleanName = ')) + '; return cleanParts;')();
       const T = require('../toplist')({ cleanParts: cp });
       const nm = ['######## CW ########', 'US| TNT HD', 'US| TNT FHD', 'UK| TNT Sports 1', 'NBC 3 (WLBT) JACKSON (D)', 'NBC', 'NBC 6 JACKSON, TN WNBJ', 'CA| CBC News Network', 'CA| CNN HD', 'FR| CNN', 'CA| FR| ESPN', 'UK| BBC America', 'US: Lifetime', 'E!'];
       const cat = { categories: [{ id: '1', name: 'US| General' }, { id: '2', name: 'UK| General' }, { id: '3', name: 'CA| FR| Quebec' }], channels: nm.map((n, i) => ({ s: String(i + 1), n, c: /^UK\|/.test(n) ? '2' : /^FR\||FR\|/.test(n) ? '3' : '1' })) };
-      const bld = (h, d, sk) => T.build(cat, { height: (x) => (h || {})[x] || 0, dead: (x) => !!(d || {})[x], local: ['wlbt'], hidden: new Set(), skip: () => new Set(sk || []) });
+      const bld = (h, d, pin) => T.build(cat, { height: (x) => (h || {})[x] || 0, dead: (x) => !!(d || {})[x], local: ['wlbt'], hidden: new Set(), pin: (id) => (pin || {})[id] || '' });
       const by = (l, id) => (l.find((x) => x.id === id) || {}).ch;
       let l = bld();
       { const c2 = { categories: [{ id: '1', name: 'US| General' }], channels: ['NBC', 'NBC 13 (WVTM) BIRMINGHAM', 'NBC 30 (WGBC) MERIDIAN', 'NBC 7 (WDAM) HATTIESBURG', 'NBC 5 (WMC) MEMPHIS'].map((n, i) => ({ s: String(i + 1), n, c: '1' })) };
-        const pk = (loc) => (T.build(c2, { height: () => 0, dead: () => false, local: loc, hidden: new Set(), skip: () => new Set() }).find((x) => x.id === 'nbc') || {}).ch;
+        const pk = (loc) => (T.build(c2, { height: () => 0, dead: () => false, local: loc, hidden: new Set(), pin: () => '' }).find((x) => x.id === 'nbc') || {}).ch;
         ok(pk(['wlbt', 'meridian', 'hattiesburg', 'memphis', 'birmingham']).n.includes('MERIDIAN'), 'top channels: with no local station the nearest one on the list is used');
         ok(pk(['wlbt', 'hattiesburg', 'meridian']).n.includes('HATTIESBURG'), 'top channels: the order of the list decides which is nearest');
         ok(pk(['wlbt']).n === 'NBC', 'top channels: stations that are not on the list are not used'); }
@@ -1067,8 +1069,15 @@ async function main() {
       ok(l.map((x) => x.name).join('|') === l.slice().sort((a, b) => (isL(b) - isL(a)) || nl(a).localeCompare(nl(b), 'en', { numeric: true })).map((x) => x.name).join('|') && isL(l[0]), 'top channels: the over-the-air networks first, then A to Z');
       l = bld({}, { 3: 1 });
       ok(by(l, 'tnt').n === 'US| TNT HD', 'top channels: a feed that gave no picture loses to one that has not been tried');
-      l = bld({}, {}, ['3']);
-      ok(by(l, 'tnt').s === '2', 'top channels: a feed the person moved off is passed over');
+      l = bld({}, {}, { tnt: '2' });
+      ok(by(l, 'tnt').s === '2', 'top channels: a feed the person chose stays the pick');
+      l = bld({}, {}, { tnt: '4' });
+      ok(by(l, 'tnt').s === '4' && l.find((x) => x.id === 'tnt').pinned, 'top channels: a chosen feed stays even when its name or country would not have qualified');
+      l = bld({}, {}, { tnt: '999' });
+      ok(by(l, 'tnt').s === '3' && !l.find((x) => x.id === 'tnt').pinned, 'top channels: a chosen feed that is gone goes back to the automatic pick');
+      { const o = T.options(cat, 'tnt', { height: () => 0, dead: () => false, local: [], hidden: new Set() });
+        ok(o.map((x) => x.ch.s).join() === '3,2,4', 'top channels: the choices list the exact feeds best first, then any other channel with the name in it');
+        ok(o.length === new Set(o.map((x) => x.ch.s)).size, 'top channels: no feed is listed twice'); }
     }
     r = await A('GET', '/api/p/alpha-tv/channels?fav=1');
     ok(!r.j.items.some((c) => c.s === '102'), 'locked: the favorites list leaves them out');

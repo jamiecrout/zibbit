@@ -819,12 +819,12 @@ const topFile = (pid) => path.join(CONFIG_DIR, 'cache', 'top-' + String(pid).rep
 const topStates = new Map();
 function topState(pid) {
   let s = topStates.get(pid);
-  if (!s) { try { s = JSON.parse(fs.readFileSync(topFile(pid), 'utf8')); } catch { s = {}; } if (!s || typeof s !== 'object' || Array.isArray(s)) s = {}; if (!s.skip || typeof s.skip !== 'object') s.skip = {}; if (!s.last || typeof s.last !== 'object') s.last = {}; topStates.set(pid, s); }
+  if (!s) { try { s = JSON.parse(fs.readFileSync(topFile(pid), 'utf8')); } catch { s = {}; } if (!s || typeof s !== 'object' || Array.isArray(s)) s = {}; if (!s.pin || typeof s.pin !== 'object' || Array.isArray(s.pin)) s.pin = {}; if (!s.last || typeof s.last !== 'object') s.last = {}; topStates.set(pid, s); }
   return s;
 }
 function topSave(pid) { try { fs.mkdirSync(path.dirname(topFile(pid)), { recursive: true }); fs.writeFileSync(topFile(pid), JSON.stringify(topStates.get(pid) || {})); } catch (e) { console.log(`[zibbit] the Top channels list could not be saved: ${e.message}`); } }
 const topLocalList = () => (Array.isArray(FILE_SETTINGS.topLocal) ? FILE_SETTINGS.topLocal : []);
-const topPicks = (p, cat, hidden) => { const st = topState(p.id); return topList.build(cat, { height: (s) => scan.height(p.id, s), dead: (s) => scan.dead(p.id, s), local: topLocalList(), hidden: hidden || null, skip: (id) => new Set(st.skip[id] || []) }); };
+const topPicks = (p, cat, hidden) => { const st = topState(p.id); return topList.build(cat, { height: (s) => scan.height(p.id, s), dead: (s) => scan.dead(p.id, s), local: topLocalList(), hidden: hidden || null, pin: (id) => st.pin[id] || '' }); };
 const guideName = (n) => String(n == null ? '' : n); // the name exactly as written, nothing folded or stripped: "DE: THE OFFICE ᴿᴬᵂ" is not "THE OFFICE", and "Zeta" is not "ZETA"
 // US station call signs (WLS, WGBA, KERA): a last-resort way to line a local channel up with a guide id such as wlsdt.us
 const callSigns = (n) => { const out = []; const re = /(?:^|[^A-Z0-9])([WK][A-Z]{2,3})(?:-?(?:TV|DT\d?|HD))?(?![A-Z0-9])/g, u = String(n || '').normalize('NFKC').toUpperCase(); let m; while ((m = re.exec(u))) out.push(m[1].toLowerCase()); return out; };
@@ -2117,16 +2117,26 @@ async function handleProviderApi(req, res, p, action, url, st, user) {
     saveState(st);
     return json(res, 200, { ok: true, hidden: ps.hidden.length });
   }
-  if (action === 'top-skip' && req.method === 'POST') { // a Top channels pick that does not work: use the next best feed for that network
+  if (action === 'top-options' && req.method === 'GET') { // the feeds to choose from for the network that a Top channels pick stands for
+    const sid = String(url.searchParams.get('s') || '');
+    const cat = await getCatalog(p), hid = new Set(ps.hidden), A = adultSets(req, user, p, 'live', cat.categories);
+    const pick = topPicks(p, cat, hid).find((x) => x.ch.s === sid);
+    if (!pick) return json(res, 404, { error: 'not on the Top channels list' });
+    const opts = topList.options(cat, pick.id, { height: (s) => scan.height(p.id, s), dead: (s) => scan.dead(p.id, s), local: topLocalList(), hidden: hid }) || [];
+    const gname = (id) => { const c = cat.categories.find((x) => x.id === id); return c ? c.name : ''; };
+    return json(res, 200, { name: pick.name, pinned: pick.pinned, items: opts.filter((o) => !A.hide.has(o.ch.c)).map((o) => Object.assign(slim(p, o.ch), { g: dispName(gname(o.ch.c)), cur: o.ch.s === sid })) });
+  }
+  if (action === 'top-pick' && req.method === 'POST') { // use this feed for the network ("to"), or go back to the automatic pick (no "to")
     const body = await readBody(req);
-    const sid = String(body.s || '');
+    const sid = String(body.s || ''), to = String(body.to || '');
     const cat = await getCatalog(p);
     const pick = topPicks(p, cat, new Set(ps.hidden)).find((x) => x.ch.s === sid);
     if (!pick) return json(res, 404, { error: 'not on the Top channels list' });
+    if (to && !cat.byId.get(to)) return json(res, 404, { error: 'no such channel' });
     const st = topState(p.id);
-    st.skip[pick.id] = [...new Set([...(st.skip[pick.id] || []), sid])].slice(-20);
+    if (to) st.pin[pick.id] = to; else delete st.pin[pick.id];
     topSave(p.id);
-    console.log(`[zibbit] ${user ? user.name : 'someone'} moved ${p.name}'s Top channels pick for ${pick.name} off "${dispName(pick.ch.n)}"`);
+    console.log(`[zibbit] ${user ? user.name : 'someone'} ${to ? `chose "${dispName(cat.byId.get(to).n)}"` : 'went back to the automatic pick'} for ${p.name}'s Top channels ${pick.name}`);
     return json(res, 200, { ok: true });
   }
   if (action === 'favorite' && req.method === 'POST') {

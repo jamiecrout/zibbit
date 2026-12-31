@@ -403,6 +403,11 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;text-decorat
   <div class="dbody" id="groupOptions"></div>
 </dialog>
 
+<dialog id="topSheet" aria-label="Choose a feed">
+  <div class="dhead"><h2 id="topTitle">Choose a feed</h2><button class="btn" data-close>Done</button></div>
+  <div class="dbody" id="topOptions"></div>
+</dialog>
+
 <dialog id="hiddenSheet" aria-label="Hidden channels">
   <div class="dhead"><h2>Hidden channels</h2><button class="btn" data-close>Done</button></div>
   <div class="dbody" id="hiddenList"></div>
@@ -940,9 +945,9 @@ function rowEl(it) {
   star.setAttribute('aria-pressed', String(S.favs.has(it.s)));
   star.addEventListener('click', () => toggleFav(it, star, li));
   chan.append(pick, star);
-  if (S.catId === TOP && S.tab === 'channels' && !$('#search').value.trim()) { // a pick that does not work: move to the next best feed for that network
-    const alt = el('button', 'star', '⇄'); alt.type = 'button'; alt.title = 'Use another feed for this'; alt.setAttribute('aria-label', 'Use another feed for ' + it.n);
-    alt.addEventListener('click', async () => { try { await send(`/api/p/${S.pid}/top-skip`, { s: it.s }, 'POST'); } catch { return; } loadList(); });
+  if (S.catId === TOP && S.tab === 'channels' && !$('#search').value.trim()) { // a pick that does not work: choose from the feeds the provider has for that network
+    const alt = el('button', 'star', '⇄'); alt.type = 'button'; alt.title = 'Choose another feed for this'; alt.setAttribute('aria-label', 'Choose another feed for ' + it.n);
+    alt.addEventListener('click', () => topChoose(it));
     chan.append(alt);
   }
   li.append(chan, el('div', 'slots'));
@@ -1692,6 +1697,19 @@ function setTab(tab) {
 }
 document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
 
+async function topChoose(it) {
+  const pid = S.pid;
+  let j;
+  try { j = await api(`/api/p/${pid}/top-options?s=${encodeURIComponent(it.s)}`); } catch { return; }
+  $('#topTitle').textContent = `${j.name}: choose a feed`;
+  const box = $('#topOptions'); box.replaceChildren();
+  const apply = async (to) => { try { await send(`/api/p/${pid}/top-pick`, { s: it.s, to }, 'POST'); } catch { return; } closeDialog($('#topSheet')); loadList(); };
+  const add = (label, meta, cur, fn) => { const b = el('button', 'opt'); b.type = 'button'; if (cur) b.setAttribute('aria-current', 'true'); b.append(el('span', 'cname', label), el('span', 'ccount', meta || '')); b.addEventListener('click', fn); box.append(b); };
+  if (j.pinned) add('Go back to the automatic pick', '', false, () => apply(''));
+  for (const o of j.items) add(o.n, [o.r ? o.r + 'p' : '', o.g].filter(Boolean).join('  ·  '), o.cur, () => (o.cur ? closeDialog($('#topSheet')) : apply(o.s)));
+  if (!j.items.length) box.append(el('p', null, 'No other feeds found.'));
+  openDialog($('#topSheet'));
+}
 const TOP = '__top__'; // "Top channels": the best-known networks, one feed each
 const ALL = '__all__'; // "All channels": every ticked group together, so no group has to be picked
 function updateGroupBtn() {

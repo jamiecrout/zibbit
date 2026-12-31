@@ -48,45 +48,58 @@ module.exports = function toplist(o) {
   function index(cat) {
     let x = indexes.get(cat); if (x) return x;
     const gcc = new Map(), gname = new Map(); for (const c of cat.categories || []) { gcc.set(c.id, cleanParts(c.name).cc); gname.set(c.id, String(c.name || '')); }
-    const byKey = new Map(), list = [];
+    const byKey = new Map(), bySid = new Map(), list = [];
     cat.channels.forEach((ch, order) => {
       if (String(ch.n).includes('#')) return; // a name with a # in it is a divider or filler line, not a channel
       const p = cleanParts(ch.n), cc = p.cc || gcc.get(ch.c) || '';
       const rec = { ch, key: p.k, cc, order, fr: FRENCH.test(String(ch.n) + ' | ' + (gname.get(ch.c) || '')) };
-      list.push(rec);
+      list.push(rec); bySid.set(ch.s, rec);
       if (!byKey.has(p.k)) byKey.set(p.k, []);
       byKey.get(p.k).push(rec);
     });
-    x = { byKey, list }; indexes.set(cat, x); return x;
+    x = { byKey, bySid, list }; indexes.set(cat, x); return x;
   }
   /* the "topLocal" setting is a list of call signs and towns, nearest first: a station that names the first one beats one that names the second, and so on */
   const localRes = (tokens) => (tokens || []).map((s) => String(s).trim().toLowerCase().replace(/[^a-z0-9 ]/g, '')).filter(Boolean).map((t) => new RegExp('\\b' + t + '\\b'));
   const nearness = (res, raw) => { const n = String(raw).toLowerCase().normalize('NFKC'); for (let i = 0; i < res.length; i++) if (res[i].test(n)) return i; return -1; };
 
-  /* ctx: { height(sid) known picture height or 0, dead(sid) tried and no picture, local: ['wlbt', ...], hidden: Set of sids, skip(entry id) -> Set of sids }
-     returns the picks (A to Z) with up to three spares each */
+  /* the candidates for one network: exact matches (and the local stations for the over-the-air ones), best first. all: also other countries and French
+     feeds, for the person to choose from by hand */
+  function candidates(ix, e, ctx, all) {
+    const res = localRes(ctx.local), cand = [];
+    for (const k of e.keys) for (const r of ix.byKey.get(k) || []) cand.push({ r, loc: -1 });
+    if (e.local && res.length) for (const r of ix.list) if (r.key.startsWith(e.base + ' ')) { const k = nearness(res, r.ch.n); if (k >= 0) cand.push({ r, loc: k }); }
+    const seen = new Set();
+    const ok = cand.filter((c) => (all || (c.r.cc in CC_RANK && !c.r.fr)) && !(ctx.hidden && ctx.hidden.has(c.r.ch.s)) && (seen.has(c.r.ch.s) ? false : (seen.add(c.r.ch.s), true)));
+    const sc = (c) => {
+      const s = c.r.ch.s, h = ctx.height ? ctx.height(s) : 0, dead = !h && ctx.dead && ctx.dead(s);
+      return [dead ? 1 : 0, c.r.cc in CC_RANK ? CC_RANK[c.r.cc] : 9, c.loc < 0 ? 1e6 : c.loc, h ? 0 : 1, -(h || tagHeight(c.r.ch.n)), c.r.order];
+    };
+    ok.sort((a, b) => { const x = sc(a), y = sc(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; });
+    return ok;
+  }
+  /* ctx: { height(sid) known picture height or 0, dead(sid) tried and no picture, local: ['wlbt', ...] nearest first, hidden: Set of sids, pin(entry id) -> the feed the person chose }
+     returns the picks (over-the-air networks first, then A to Z) with up to three spares each */
   function build(cat, ctx) {
-    const ix = index(cat), res = localRes(ctx.local), out = [];
+    const ix = index(cat), out = [];
     for (const e of entries) {
-      const cand = [];
-      for (const k of e.keys) for (const r of ix.byKey.get(k) || []) cand.push({ r, loc: -1 });
-      if (e.local && res.length) for (const r of ix.list) if (r.key.startsWith(e.base + ' ')) { const k = nearness(res, r.ch.n); if (k >= 0) cand.push({ r, loc: k }); }
-      let ok = cand.filter((c) => c.r.cc in CC_RANK && !c.r.fr && !(ctx.hidden && ctx.hidden.has(c.r.ch.s)));
-      const sk = ctx.skip ? ctx.skip(e.id) : null;
-      if (sk && sk.size) { const left = ok.filter((c) => !sk.has(c.r.ch.s)); if (left.length) ok = left; }
+      let ok = candidates(ix, e, ctx, false);
+      const pin = ctx.pin ? ctx.pin(e.id) : '', pr = pin ? ix.bySid.get(pin) : null; // a feed the person chose stays, whatever its name or country, while it is still in the list
+      if (pr && !(ctx.hidden && ctx.hidden.has(pin))) ok = [{ r: pr, loc: -1 }, ...ok.filter((c) => c.r.ch.s !== pin)];
       if (!ok.length) continue;
-      const seen = new Set();
-      ok = ok.filter((c) => (seen.has(c.r.ch.s) ? false : (seen.add(c.r.ch.s), true)));
-      const sc = (c) => {
-        const s = c.r.ch.s, h = ctx.height ? ctx.height(s) : 0, dead = !h && ctx.dead && ctx.dead(s);
-        return [dead ? 1 : 0, CC_RANK[c.r.cc], c.loc < 0 ? 1e6 : c.loc, h ? 0 : 1, -(h || tagHeight(c.r.ch.n)), c.r.order];
-      };
-      ok.sort((a, b) => { const x = sc(a), y = sc(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; });
-      out.push({ id: e.id, name: e.name, ch: ok[0].r.ch, spares: ok.slice(1, 4).map((c) => c.r.ch) });
+      out.push({ id: e.id, name: e.name, ch: ok[0].r.ch, pinned: !!(pr && ok[0].r === pr), spares: ok.slice(1, 4).map((c) => c.r.ch) });
     }
     return out;
   }
+  /* what the person can choose from for one network: the exact matches first (best first), then any other channel with the network's name in its name */
+  function options(cat, id, ctx) {
+    const e = entries.find((x) => x.id === id); if (!e) return null;
+    const ix = index(cat), exact = candidates(ix, e, ctx, true), seen = new Set(exact.map((c) => c.r.ch.s)), loose = [];
+    const pad = ' ' + e.base + ' ';
+    for (const r of ix.list) if (!seen.has(r.ch.s) && !(ctx.hidden && ctx.hidden.has(r.ch.s)) && (' ' + r.key + ' ').includes(pad)) loose.push({ r, loc: -1 });
+    return exact.concat(loose).slice(0, 60).map((c) => ({ ch: c.r.ch, cc: c.r.cc }));
+  }
   const watch = (picks) => { const s = new Set(); for (const p of picks) { s.add(p.ch.s); for (const x of p.spares) s.add(x.s); } return s; };
-  return { build, watch, entries, tagHeight };
+  return { build, options, watch, entries, tagHeight };
 };
 module.exports.NAMES = NAMES;
