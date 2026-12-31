@@ -1546,6 +1546,11 @@ const refused = new Map(); // provider|channel -> { until, status }: when a 403 
 /* An official logo is fetched once and kept in /config/cache/logos; if it cannot be fetched, the provider's own logo (named in the token) is shown instead. */
 const logoDir = path.join(CONFIG_DIR, 'cache', 'logos');
 const logoBusy = new Map(), logoFailed = new Map();
+/* a few at a time, with a pause between, and a plain name for the fetcher: the sites that host logos (Wikimedia above all) refuse a burst of requests */
+const LOGO_UA = 'Zibbit/3 (self-hosted TV player; +https://github.com/jamiecrout/zibbit)';
+let logoSlots = 2; const logoWaiting = [];
+const logoTake = () => new Promise((ok) => { if (logoSlots > 0) { logoSlots--; ok(); } else logoWaiting.push(ok); });
+const logoFree = () => setTimeout(() => { const n = logoWaiting.shift(); if (n) n(); else logoSlots++; }, 250);
 async function logoFile(url) {
   const base = path.join(logoDir, crypto.createHash('sha1').update(url).digest('hex'));
   try { const type = fs.readFileSync(base + '.type', 'utf8'); if (fs.existsSync(base + '.img')) return { f: base + '.img', type }; } catch { /* not kept yet */ }
@@ -1553,8 +1558,11 @@ async function logoFile(url) {
   let job = logoBusy.get(url);
   if (!job) {
     job = (async () => {
+      await logoTake();
+      let wait = 3600000;
       try {
-        const r = await fetch(url, { headers: { 'User-Agent': UA }, redirect: 'follow', signal: AbortSignal.timeout(15000) });
+        const r = await fetch(url, { headers: { 'User-Agent': LOGO_UA }, redirect: 'follow', signal: AbortSignal.timeout(20000) });
+        if (r.status === 429 || r.status === 503) wait = Math.min(Math.max(parseInt(r.headers.get('retry-after'), 10) || 60, 30), 600) * 1000; // asked to slow down: try again soon, not in an hour
         const type = (r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
         if (!r.ok || !/^image\//.test(type)) throw new Error(`HTTP ${r.status}${type ? ' ' + type : ''}`);
         const buf = Buffer.from(await r.arrayBuffer());
@@ -1563,11 +1571,11 @@ async function logoFile(url) {
         fs.writeFileSync(base + '.img', buf); fs.writeFileSync(base + '.type', type);
         return { f: base + '.img', type };
       } catch (e) {
-        logoFailed.set(url, Date.now()); if (logoFailed.size > 2000) logoFailed.clear();
+        logoFailed.set(url, Date.now() - 3600000 + wait); if (logoFailed.size > 2000) logoFailed.clear();
         let h = '?'; try { h = new URL(url).host; } catch { /* odd address */ }
         console.log(`[zibbit] Logos: ${h} would not give a logo (${cleanErr(e)}); the provider's logo is shown`);
         return null;
-      } finally { logoBusy.delete(url); }
+      } finally { logoBusy.delete(url); logoFree(); }
     })();
     logoBusy.set(url, job);
   }
@@ -1576,7 +1584,7 @@ async function logoFile(url) {
 async function serveLogo(req, res, t) {
   const got = await logoFile(t.u);
   if (!got) {
-    if (t.fb && /^https?:\/\//i.test(t.fb)) return pipeUpstream(req, res, t.fb, { p: t.p, k: 'icon' });
+    if (t.fb && /^https?:\/\//i.test(t.fb)) return pipeUpstream(req, res, t.fb, { p: t.p, k: 'iconfb' }); // the provider's logo stands in for a few minutes only, so the official one is asked for again soon
     res.writeHead(404); return res.end();
   }
   res.writeHead(200, { 'Content-Type': got.type, 'Cache-Control': 'public, max-age=2592000' });
@@ -1665,7 +1673,7 @@ async function pipeUpstream(req, res, url, meta) {
       return res.end(text);
     }
     // X-Accel-Buffering: tells nginx/NPM not to buffer, so live video isn't held back behind the proxy
-    const h = { 'Content-Type': ct || 'application/octet-stream', 'Cache-Control': meta.k === 'icon' ? 'public, max-age=604800' : 'no-store', 'X-Accel-Buffering': 'no' };
+    const h = { 'Content-Type': ct || 'application/octet-stream', 'Cache-Control': meta.k === 'icon' ? 'public, max-age=604800' : meta.k === 'iconfb' ? 'public, max-age=300' : 'no-store', 'X-Accel-Buffering': 'no' };
     if (!r.headers.get('content-encoding')) {
       for (const k of ['content-length', 'content-range', 'accept-ranges']) { const v = r.headers.get(k); if (v) h[k] = v; }
     }
