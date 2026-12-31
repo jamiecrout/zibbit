@@ -27,7 +27,10 @@ const NAMES = [
   'UNIVERSAL KIDS', 'UP=up tv', 'USA NETWORK=usa', 'VH1', 'VICE', 'WE TV=wetv'
 ];
 
-const CC_RANK = { '': 1, us: 0, usa: 0, ca: 2, can: 2, uk: 2, gb: 2, gbr: 2 }; // anything else is not taken
+const CC_RANK = { '': 1, us: 0, usa: 0, ca: 2, can: 2, uk: 2, gb: 2, gbr: 2 }; // the countries that are taken; the ones below are not
+/* A name's prefix ("US:", "TV|", "RK:") is a country only when it is one of these. Providers also use prefixes for the kind of list a channel is in
+   (TV, Roku, Prime, NBA, 4K...), and those say nothing about where the channel is from, so they are ignored. */
+const FOREIGN = new Set('fr fra de ger deu es esp it ita pt por nl nld be bel ch swi at aut pl pol tr tur ar ara br bra mx mex in ind pk pak ru rus ua ukr se swe no nor dk dan fi fin gr gre ro rou bg bgr hu hun cz cze sk svk rs srb hr hrv si slo al alb ba bih mk mkd lt ltu lv lva ee est ie irl il isr ir irn iq irq sa ksa ae uae eg egy ma mar dz dza tn tun jp jpn kr kor cn chn hk tw tha th vn vnm id idn my mys ph phl sg au aus nz nzl za zaf ng ngr ke ken co col cl chl pe per ve ven ec ecu uy ury cu cub do dom pr pri la lat latam'.split(' '));
 const FRENCH = /\b(?:fr|fra|french|francais|fran[cç]ais|qu[eé]bec|qc|rds|tva|ici)\b/i;
 const tagHeight = (raw) => {
   const t = String(raw || '').normalize('NFKC');
@@ -51,7 +54,7 @@ module.exports = function toplist(o) {
     const byKey = new Map(), bySid = new Map(), list = [];
     cat.channels.forEach((ch, order) => {
       if (String(ch.n).includes('#')) return; // a name with a # in it is a divider or filler line, not a channel
-      const p = cleanParts(ch.n), cc = p.cc || gcc.get(ch.c) || '';
+      const p = cleanParts(ch.n), own = p.cc in CC_RANK || FOREIGN.has(p.cc) ? p.cc : '', grp = gcc.get(ch.c) || '', cc = own || (grp in CC_RANK || FOREIGN.has(grp) ? grp : '');
       const rec = { ch, key: p.k, cc, order, fr: FRENCH.test(String(ch.n) + ' | ' + (gname.get(ch.c) || '')) };
       list.push(rec); bySid.set(ch.s, rec);
       if (!byKey.has(p.k)) byKey.set(p.k, []);
@@ -97,7 +100,7 @@ module.exports = function toplist(o) {
     const ix = index(cat), exact = candidates(ix, e, ctx, true), seen = new Set(exact.map((c) => c.r.ch.s)), loose = [];
     const pad = ' ' + e.base + ' ';
     for (const r of ix.list) if (!seen.has(r.ch.s) && !(ctx.hidden && ctx.hidden.has(r.ch.s)) && (' ' + r.key + ' ').includes(pad)) loose.push({ r, loc: -1 });
-    return exact.concat(loose).slice(0, 60).map((c, i) => ({ ch: c.r.ch, cc: c.r.cc, dbg: `${i < exact.length ? 'exact' : 'loose'} key=${c.r.key} cc=${c.r.cc || '-'} fr=${c.r.fr ? 1 : 0} loc=${c.loc} h=${ctx.height ? ctx.height(c.r.ch.s) : 0} dead=${ctx.dead && ctx.dead(c.r.ch.s) ? 1 : 0} order=${c.r.order} raw=${JSON.stringify(String(c.r.ch.n))}` }));
+    return exact.concat(loose).slice(0, 60).map((c) => ({ ch: c.r.ch, cc: c.r.cc }));
   }
   const watch = (picks) => { const s = new Set(); for (const p of picks) { s.add(p.ch.s); for (const x of p.spares) s.add(x.s); } return s; };
   return { build, options, watch, entries, tagHeight };

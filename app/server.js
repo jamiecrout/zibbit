@@ -2124,7 +2124,7 @@ async function handleProviderApi(req, res, p, action, url, st, user) {
     if (!pick) return json(res, 404, { error: 'not on the Top channels list' });
     const opts = topList.options(cat, pick.id, { height: (s) => scan.height(p.id, s), dead: (s) => scan.dead(p.id, s), local: topLocalList(), hidden: hid }) || [];
     const gname = (id) => { const c = cat.categories.find((x) => x.id === id); return c ? c.name : ''; };
-    return json(res, 200, { name: pick.name, pinned: pick.pinned, items: opts.filter((o) => !A.hide.has(o.ch.c)).map((o) => Object.assign(slim(p, o.ch), { g: dispName(gname(o.ch.c)), cur: o.ch.s === sid, dbg: o.dbg })) });
+    return json(res, 200, { name: pick.name, pinned: pick.pinned, items: opts.filter((o) => !A.hide.has(o.ch.c)).map((o) => Object.assign(slim(p, o.ch), { g: dispName(gname(o.ch.c)), cur: o.ch.s === sid })) });
   }
   if (action === 'top-pick' && req.method === 'POST') { // use this feed for the network ("to"), or go back to the automatic pick (no "to")
     const body = await readBody(req);

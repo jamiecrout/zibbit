@@ -1050,7 +1050,7 @@ async function main() {
       const srcT = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
       const cp = new Function(srcT.slice(srcT.indexOf('const cleanParts = '), srcT.indexOf('const cleanName = ')) + '; return cleanParts;')();
       const T = require('../toplist')({ cleanParts: cp });
-      const nm = ['######## CW ########', 'US| TNT HD', 'US| TNT FHD', 'UK| TNT Sports 1', 'NBC 3 (WLBT) JACKSON (D)', 'NBC', 'NBC 6 JACKSON, TN WNBJ', 'CA| CBC News Network', 'CA| CNN HD', 'FR| CNN', 'CA| FR| ESPN', 'UK| BBC America', 'US: Lifetime', 'E!'];
+      const nm = ['######## CW ########', 'US| TNT HD', 'US| TNT FHD', 'UK| TNT Sports 1', 'NBC 3 (WLBT) JACKSON (D)', 'NBC', 'NBC 6 JACKSON, TN WNBJ', 'CA| CBC News Network', 'CA| CNN HD', 'FR| CNN', 'CA| FR| ESPN', 'UK| BBC America', 'US: Lifetime', 'E!', 'TV: SMITHSONIAN CHANNEL ᴿᴬᵂ', 'US: SMITHSONIAN CHANNEL WEST HD', 'DE: SMITHSONIAN CHANNEL'];
       const cat = { categories: [{ id: '1', name: 'US| General' }, { id: '2', name: 'UK| General' }, { id: '3', name: 'CA| FR| Quebec' }], channels: nm.map((n, i) => ({ s: String(i + 1), n, c: /^UK\|/.test(n) ? '2' : /^FR\||FR\|/.test(n) ? '3' : '1' })) };
       const bld = (h, d, pin) => T.build(cat, { height: (x) => (h || {})[x] || 0, dead: (x) => !!(d || {})[x], local: ['wlbt'], hidden: new Set(), pin: (id) => (pin || {})[id] || '' });
       const by = (l, id) => (l.find((x) => x.id === id) || {}).ch;
@@ -1067,6 +1067,11 @@ async function main() {
       ok(!by(l, 'espn'), 'top channels: a French Canadian channel is left out');
       const nl = (x) => x.name.replace(/^THE /, ''), isL = (x) => ['ABC', 'CBS', 'CW', 'FOX', 'NBC'].includes(x.name);
       ok(l.map((x) => x.name).join('|') === l.slice().sort((a, b) => (isL(b) - isL(a)) || nl(a).localeCompare(nl(b), 'en', { numeric: true })).map((x) => x.name).join('|') && isL(l[0]), 'top channels: the over-the-air networks first, then A to Z');
+      { const hh = { 15: 1080, 16: 720, 17: 1080 }; const l2 = bld(hh), sm = l2.find((x) => x.id === 'smithsonian');
+        ok(sm && sm.ch.s === '15', 'top channels: a "TV:" or "RK:" prefix is not a country, so the sharper feed wins');
+        ok(!l2.find((x) => x.id === 'smithsonian').spares.some((x) => x.s === '17'), 'top channels: a German feed is not offered as a spare');
+        const o2 = T.options(cat, 'smithsonian', { height: (x) => hh[x] || 0, dead: () => false, local: [], hidden: new Set() });
+        ok(o2.map((x) => x.ch.s).slice(0, 2).join() === '15,16', 'top channels: the choices list the sharper feed ahead of the softer one'); }
       l = bld({}, { 3: 1 });
       ok(by(l, 'tnt').n === 'US| TNT HD', 'top channels: a feed that gave no picture loses to one that has not been tried');
       l = bld({}, {}, { tnt: '2' });
