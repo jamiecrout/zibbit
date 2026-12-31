@@ -802,14 +802,14 @@ const xmltvTime = (t) => {
  * and trailing quality or source tags (FHD, HD, UHD, SD, 4K, (S)), and are compared without regard to case.
  * When several guide channels share the cleaned name: the one whose id ends in the country the prefix names, else in .us, if exactly one does; otherwise none. */
 const cleanNamesOn = (p) => { const l = Array.isArray(FILE_SETTINGS.epgCleanNames) ? FILE_SETTINGS.epgCleanNames : ['*']; const a = String(p.id).toLowerCase(), b = String(p.name || '').toLowerCase(); return l.some((x) => { x = String(x).toLowerCase(); return x === '*' || x === 'all' || x === a || x === b; }); };
-const cleanParts = (n) => {
+const cleanParts = (n, keepFiller) => {
   let t = String(n == null ? '' : n).replace(/[\p{So}\p{Sk}\p{Lm}\p{Cf}\uFE0E\uFE0F\u00B2\u00B3\u00B9\u2070-\u209F]/gu, '').replace(/\s+/g, ' ').trim(), cc = '', m;
   if ((m = /^\|\s*([^|]{1,12}?)\s*\|\s*/.exec(t)) || (m = /^([A-Za-z]{2,3})(?:-[A-Za-z0-9]{1,3})?\s*\|\s*/.exec(t)) || (m = /^(24\/7|[A-Za-z]{2})\s*:\s*/.exec(t))) { t = t.slice(m[0].length); if (/^[A-Za-z]{2,3}$/.test(m[1])) cc = m[1].toLowerCase(); }
   for (;;) { const u = t.replace(/\s*(?:\(S\)|\[S\]|FHD|UHD|HD|SD|4K)$/i, '').trim(); if (u === t) break; t = u; }
   // then the words that differ between sources but not between channels: "&" and "+", punctuation, a feed word (East/West), and filler words (Channel, Network, TV, The)
   let tk = t.toLowerCase().replace(/&/g, ' and ').replace(/\+/g, ' plus ').replace(/['’`]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean), reg = '';
   if (tk.length > 1) tk = tk.filter((x) => { if (x === 'east' || x === 'west' || x === 'eastern' || x === 'pacific') { reg = x === 'west' || x === 'pacific' ? 'west' : 'east'; return false; } return true; });
-  const kept = tk.filter((x) => x !== 'channel' && x !== 'network' && x !== 'tv' && x !== 'television' && x !== 'the' && x !== 'hd');
+  const kept = keepFiller ? tk : tk.filter((x) => x !== 'channel' && x !== 'network' && x !== 'tv' && x !== 'television' && x !== 'the' && x !== 'hd'); // keepFiller: only for the diagnostic that counts what the filler words change
   return { k: (kept.length ? kept : tk).join(' '), cc, reg };
 };
 const cleanName = (n) => cleanParts(n).k;
@@ -1065,11 +1065,17 @@ function startGuide(p, g, urls) {
     console.log(`[zibbit] guide ${p.name}: ${n.sources.filter((x) => x.ok).length}/${n.sources.length} sources read, ${matched} of ${n.wanted.size} channels matched`);
     if (cat && g.lists) { // diagnostic: how the channels were matched, and what each source gave
       const by = { link: 0, provider: 0, name: 0, cleaned: 0, callsign: 0 }; let withId = 0; const miss = [], pairs = [], inFile = []; let inFileN = 0;
+      const gnames = new Map(); for (const [gn, gi] of g.nameIdx) { if (!gnames.has(gi)) gnames.set(gi, []); gnames.get(gi).push(gn); } // guide id -> the names it is known by, for the filler-word count below
+      let needFill = 0; const fillEx = [];
       for (const s of g.wanted) {
         const ch = cat.byId.get(s); if (!ch) continue;
         if (ch.e) withId++;
         const [gx, how] = resolveXmlHow(g, ch);
         if (how === 'cleaned' && pairs.length < 8) pairs.push(`${String(ch.n).slice(0, 30)} -> ${gx}`);
+        if (how === 'cleaned') { // would this channel still have matched if Channel / Network / TV / The had been left in the name?
+          const kf = cleanParts(ch.n, true).k, gn = gnames.get(gx) || [];
+          if (!gn.some((x) => cleanParts(x, true).k === kf)) { needFill++; if (fillEx.length < 25) fillEx.push(`${String(ch.n).slice(0, 34)} -> ${gx}${gn.length ? ' (' + String(gn[0]).slice(0, 28) + ')' : ''}`); }
+        }
         if (how) by[how]++; else {
           const nx = g.nameIdx.get(guideName(ch.n)); // the exact name is in the guide, yet nothing matched: say which entry it points to and how many listings each source kept for it
           if (nx) { inFileN++; if (inFile.length < 8) inFile.push(`${String(ch.n).slice(0, 24)} -> ${nx} (listings kept per source: ${g.lists.map((m) => (m.get(nx) || []).length).join(', ')})`); }
@@ -1079,6 +1085,7 @@ function startGuide(p, g, urls) {
       console.log(`[zibbit] guide ${p.name}: ${withId} of ${n.wanted.size} channels carry a guide id from the provider; matched by saved link ${by.link}, provider id ${by.provider}, exact name ${by.name}, name without decoration ${by.cleaned}, call sign ${by.callsign}`);
       console.log(`[zibbit] guide ${p.name}: sources: ${n.sources.map((x, i) => `#${i + 1} ` + (x.ok ? `${x.channels} channels, ${x.programmes} listings kept, ${x.seconds}s` : `FAILED (${x.error})`)).join('; ')}`);
       if (pairs.length) console.log(`[zibbit] guide ${p.name}: matched without decoration, for checking: ${pairs.join('; ')}`);
+      if (by.cleaned) console.log(`[zibbit] guide ${p.name}: of ${by.cleaned} channels matched without decoration, ${needFill} would NOT have matched if the words Channel, Network, TV, Television and The were kept${fillEx.length ? ': ' + fillEx.join('; ') : ''}`);
       if (inFileN) console.log(`[zibbit] guide ${p.name}: ${inFileN} channels have their exact name in the guide but no listings were found for the entry it points to, e.g. ${inFile.join('; ')}`);
       if (miss.length) console.log(`[zibbit] guide ${p.name}: some with no match: ${miss.join('; ')}`);
     }
