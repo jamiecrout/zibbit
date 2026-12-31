@@ -1088,11 +1088,24 @@ async function main() {
         ok(Tv.match('Smithsonian Channel', '') === 'https://x/smith-us.png', 'logos: with no tv-logos file, the iptv-org logo is used');
         ok(Tv.match('ESPN', '') === B + 'united-states/espn-us.png', 'logos: the plain file beats a -hz- (horizontal) variant of it');
         ok(Tv.match('A&E', '') === B + 'united-states/a-and-e-us.png', 'logos: "and" in a file name matches "&" in the channel name');
-        ok(Tv.match('The CW', '') === B + 'united-states/cw-us.png', 'logos: of "cw" and "the-cw" the one with no word left out is used');
+        ok(Tv.match('The CW', '') === B + 'united-states/the-cw-us.png' && Tv.match('CW', '') === B + 'united-states/cw-us.png', 'logos: "The CW" finds the-cw and "CW" finds cw, each by its exact name');
         ok(Tv.match('Sky Sport 1', '') === B + 'united-states/sky-sport-1-us.png', 'logos: a -hd- file is a variant, not a second channel');
         ok(Tv.match('Abc Spark', 'CA| Entertainment') === B + 'canada/abc-spark-ca.png', 'logos: the country comes from the file name');
         ok(Tv.match('BBC One', 'UK| General') === B + 'united-kingdom/bbc-one-uk.png', 'logos: so does a UK one');
         ok(Tv.match('NBC 21 JACKSON MS (WLBT)', '') === 'https://x/nbc.png', 'logos: a network with no tv-logos file falls back for its local stations too');
+        const Tx = require('../logos')({ cleanParts: cpL, callSigns: csL, configDir: os.tmpdir(), log: () => {} });
+        Tx.use(Tx.build([], [], ['countries/united-states/hallmark-channel-us.png', 'countries/united-states/hallmark-tv-us.png', 'countries/united-states/e-entertainment-us.png', 'countries/united-states/cbs-logo-white-us.png',
+          'countries/united-states/mtv-2-us.png', 'countries/united-states/tru-tv-us.png', 'countries/united-states/fxm-movie-channel-us.png', 'countries/argentina/fxm-ar.png', 'countries/united-states/lifetime-movie-network-us.png']));
+        ok(Tx.match('Hallmark Channel', '') === B + 'united-states/hallmark-channel-us.png' && Tx.match('Hallmark TV', '') === B + 'united-states/hallmark-tv-us.png', 'logos: two files that share a loose name are told apart by the exact name');
+        ok(Tx.match('E!', '') === B + 'united-states/e-entertainment-us.png' && Tx.match('LMN', '') === B + 'united-states/lifetime-movie-network-us.png', 'logos: a short name the file spells out (E!, LMN) is matched');
+        ok(Tx.match('CBS', '') === B + 'united-states/cbs-logo-white-us.png', 'logos: "logo" and "white" in a file name are not part of the channel name');
+        ok(Tx.match('MTV2', '') === B + 'united-states/mtv-2-us.png' && Tx.match('truTV', '') === B + 'united-states/tru-tv-us.png', 'logos: "mtv-2" is MTV2 and "tru-tv" is truTV');
+        ok(Tx.match('FXM', '') === B + 'united-states/fxm-movie-channel-us.png', 'logos: with a US and a foreign file for one short name the US one is used');
+        const tagged = { n: 'AT&T| BRAVO', c: '2041', i: 'https://x/att.png' };
+        ok(Tx.resolve([tagged], tagged, true).official === false, 'logos: a provider tag in the raw name hides the channel when only the raw name is tried');
+        Tx.use(Tx.build([], [], ['countries/united-states/bravo-us.png']));
+        const rr = Tx.resolve([tagged], tagged, true, { n: 'BRAVO', g: 'US| AT&T' });
+        ok(rr.official && rr.url === B + 'united-states/bravo-us.png', 'logos: the name as shown (tags trimmed) finds the logo when the raw name does not');
       }
       const lot = [];
       for (let i = 0; i < 10; i++) lot.push({ s: String(i), n: 'Show ' + i, c: 'Sling', i: 'https://sling/group.png' });

@@ -20,11 +20,13 @@ const path = require('path');
 const API = 'https://iptv-org.github.io/api/';
 const TV_BASE = 'https://cdn.jsdelivr.net/gh/tv-logo/tv-logos@main/';
 const TV_TREE = 'https://api.github.com/repos/tv-logo/tv-logos/git/trees/main?recursive=1';
-const CATALOG_VERSION = 3;
-const VARIANT = new Set(['hz', 'hd', 'white', 'black']); // file-name words that mark another version of the same logo
+const CATALOG_VERSION = 4;
+const VARIANT = new Set(['hz', 'hd', 'white', 'black', 'logo']); // file-name words that mark another version of the same logo
 const WEEK = 7 * 86400 * 1000;
 const ALIAS = { usa: 'us', gb: 'uk', gbr: 'uk', can: 'ca', aus: 'au', deu: 'de', fra: 'fr', esp: 'es', ita: 'it', mex: 'mx', bra: 'br', irl: 'ie', nld: 'nl' };
 const NETWORKS = ['abc', 'cbs', 'cw', 'fox', 'nbc'];
+/* a few names the channel and the file know each other by only in part (the file says "E Entertainment", the provider "E!") */
+const ALIAS_KEYS = { 'e entertainment': 'e', 'fxm movie channel': 'fxm', 'fxm movie': 'fxm', 'lifetime movie network': 'lmn' };
 
 /* which of a channel's logos to use: one in use, the channel's own (not a regional feed's), a format with a see-through background, bigger up to a point */
 function score(l) {
@@ -56,7 +58,8 @@ module.exports = function ({ cleanParts, callSigns, configDir, log }) {
       if (!/^[a-z]{2,3}$/.test(cc) || cc === 'vod' || cc === 'lam') continue;
       const variant = toks.some((t) => VARIANT.has(t)), key = cleanParts(toks.filter((t) => !VARIANT.has(t)).join(' ')).k;
       if (!key || key.length < 2) continue;
-      out.push({ key, cc, variant, exact: toks.filter((t) => !VARIANT.has(t)).join(' ') === key, url: TV_BASE + pth.split('/').map(encodeURIComponent).join('/') });
+      const raw = toks.filter((t) => !VARIANT.has(t)).join(' ');
+      out.push({ key, ex: cleanParts(raw, true).k, cc, variant, url: TV_BASE + pth.split('/').map(encodeURIComponent).join('/') });
     }
     return out;
   }
@@ -67,12 +70,23 @@ module.exports = function ({ cleanParts, callSigns, configDir, log }) {
       const b = best.get(l.channel);
       if (!b || score(l) > score(b)) best.set(l.channel, l);
     }
-    const k = {}, cc = new Set();
-    const tv = new Map(); // the plain file for a name and country, else a variant
-    /* two files can answer to one name ("cw-us" and "the-cw-us"): the plain file beats a variant, then the one whose own name has no word left out, else it is not clear */
-    const rank = (e) => (e.variant ? 0 : 2) + (e.exact ? 1 : 0);
-    for (const e of parseTv(tvPaths)) { const id = e.key + '\u0001' + e.cc, o = tv.get(id); if (!o || rank(e) > rank(o)) tv.set(id, e); else if (rank(e) === rank(o) && o.url !== e.url) o.clash = true; }
-    for (const e of tv.values()) { if (e.cc !== 'int') cc.add(e.cc); (k[e.key] || (k[e.key] = [])).push([e.cc, e.url, 1, e.clash ? 'x' : 't']); }
+    const k = {}, ex = {}, cc = new Set();
+    const put = (idx, key, ent) => { const a = idx[key] || (idx[key] = []); if (!a.some((x) => x[0] === ent[0] && x[1] === ent[1] && x[3] === ent[3])) a.push(ent); };
+    /* the tv-logos files: one per exact name and country (a plain file beats a -hz- / -white- variant), then one per loose name; when two different files share a loose name
+     * ("hallmark-channel" and "hallmark-tv" both end up as "hallmark"), the loose name is not clear (marked x) and only the exact name finds them */
+    const byEx = new Map();
+    for (const e of parseTv(tvPaths)) { const id = e.ex + '\u0001' + e.cc, o = byEx.get(id); if (!o || (o.variant && !e.variant)) byEx.set(id, e); }
+    const byLoose = new Map();
+    for (const e of byEx.values()) { if (e.cc !== 'int') cc.add(e.cc); const id = e.key + '\u0001' + e.cc; (byLoose.get(id) || byLoose.set(id, []).get(id)).push(e); if (e.ex !== e.key) put(ex, e.ex, [e.cc, e.url, 1, 't']); const sx = e.ex.replace(/ /g, ''); if (sx !== e.ex && sx.length >= 3) put(ex, sx, [e.cc, e.url, 1, 't']); }
+    for (const g of byLoose.values()) {
+      const own = g.length === 1 ? g : g.filter((e) => e.ex === e.key);
+      const w = own.length === 1 ? own[0] : null, key = g[0].key;
+      const ent = w ? [w.cc, w.url, 1, 't'] : [g[0].cc, g[0].url, 1, 'x'];
+      put(k, key, ent);
+      const sp = key.replace(/ /g, ''); if (sp !== key && sp.length >= 3) put(k, sp, ent); // "mtv-2" is "MTV2" to a provider
+      const al = w && (ALIAS_KEYS[key] || ALIAS_KEYS[w.ex]);
+      if (al) put(k, al, ent);
+    }
     for (const c of channels || []) {
       const l = best.get(c.id);
       if (!l || !c.country) continue;
@@ -82,11 +96,13 @@ module.exports = function ({ cleanParts, callSigns, configDir, log }) {
         const key = cleanParts(nm).k;
         if (!key || key.length < 2) return;
         const arr = k[key] || (k[key] = []);
-        const old = arr.find((x) => x[0] === co && x[1] === l.url);
+        const old = arr.find((x) => x[0] === co && x[1] === l.url && x[3] === 'i');
         if (old) { if (!ni) old[2] = 1; } else arr.push([co, l.url, ni ? 0 : 1, 'i']); // third: 1 when the channel's own name (not another name it is known by) gave this key
+        const ek = cleanParts(nm, true).k;
+        if (ek !== key && ek.length >= 2) put(ex, ek, [co, l.url, ni ? 0 : 1, 'i']);
       });
     }
-    return { v: CATALOG_VERSION, t: Date.now(), k, cc: [...cc] };
+    return { v: CATALOG_VERSION, t: Date.now(), k, e: ex, cc: [...cc] };
   }
   function use(c) { cat = c; ccSet = new Set(c.cc || []); ccSet.add('uk'); memo.clear(); ver++; }
 
@@ -94,10 +110,11 @@ module.exports = function ({ cleanParts, callSigns, configDir, log }) {
   const country = (x) => { x = String(x || '').toLowerCase(); x = ALIAS[x] || x; return x !== 'tv' && ccSet.has(x) ? x : ''; };
 
   const distinct = (c) => [...new Set(c.map((x) => x[1]))];
-  /* tv-logos first; the iptv-org entries only when it has nothing clear */
-  function pick(cands, cc) {
-    if (!cands || !cands.length) return '';
-    return pickFrom(cands.filter((x) => x[3] === 't'), cc) || pickFrom(cands.filter((x) => x[3] !== 't' && x[3] !== 'x'), cc);
+  const ofSrc = (arr, src) => (arr || []).filter((x) => x[3] === src);
+  /* tv-logos first, then iptv-org; within each, the exact name (Channel, TV, Network kept) before the loose one */
+  function lookup(loose, exact, cc) {
+    for (const src of ['t', 'i']) { const u = (exact ? pickFrom(ofSrc(cat.e && cat.e[exact], src), cc) : '') || pickFrom(ofSrc(cat.k[loose], src), cc); if (u) return u; }
+    return '';
   }
   function pickFrom(cands, cc) {
     if (!cands.length) return '';
@@ -117,11 +134,12 @@ module.exports = function ({ cleanParts, callSigns, configDir, log }) {
     let out = '';
     const cp = cleanParts(name);
     const cc = country(cp.cc) || country(cleanParts(group || '').cc);
-    out = pick(cat.k[cp.k], cc);
+    const exk = cleanParts(name, true).k;
+    out = lookup(cp.k, exk, cc);
     if (!out && (!cc || cc === 'us')) {
       const raw = String(name || '').replace(/[^\x20-\x7e]/g, '').trim();
       const m = /^(?:[A-Za-z]{2,3}\s*[|:]\s*)?(abc|cbs|cw|fox|nbc)\b(.*)$/i.exec(raw);
-      if (m && NETWORKS.includes(m[1].toLowerCase()) && (/^[\s:|-]*\d{1,3}\b/.test(m[2]) || callSigns(raw).length)) out = pick(cat.k[m[1].toLowerCase()], 'us');
+      if (m && NETWORKS.includes(m[1].toLowerCase()) && (/^[\s:|-]*\d{1,3}\b/.test(m[2]) || callSigns(raw).length)) out = lookup(m[1].toLowerCase(), '', 'us');
     }
     if (memo.size > 60000) memo.clear();
     memo.set(mk, out);
@@ -147,9 +165,10 @@ module.exports = function ({ cleanParts, callSigns, configDir, log }) {
   }
 
   /* what to show for a channel: { url, official } where url is '' when the provider's logo is a group logo and nothing official is known */
-  function resolve(channels, ch, on) {
+  function resolve(channels, ch, on, x) {
     if (on !== false) {
-      const u = match(ch.n, ch.c);
+      const g = (x && x.g) || ch.c;
+      const u = match(ch.n, g) || (x && x.n && x.n !== ch.n ? match(x.n, g) : ''); // x.n: the name as shown (the provider's own tags trimmed off)
       if (u) return { url: u, official: true };
       if (ch.i && shared(channels).has(ch.i)) return { url: '', official: false };
     }
@@ -157,11 +176,11 @@ module.exports = function ({ cleanParts, callSigns, configDir, log }) {
   }
 
   /* how many of a provider's channels got an official logo, and how many group logos were dropped */
-  function stats(channels) {
-    let off = 0, drop = 0, tv = 0;
+  function stats(channels, xOf) {
+    let off = 0, drop = 0, tv = 0, shown = 0;
     const sh = shared(channels);
-    for (const ch of channels) { const u = match(ch.n, ch.c); if (u) { off++; if (u.startsWith(TV_BASE)) tv++; } else if (ch.i && sh.has(ch.i)) drop++; }
-    return { total: channels.length, official: off, tv, dropped: drop };
+    for (const ch of channels) { const x = xOf && xOf(ch); const u = match(ch.n, (x && x.g) || ch.c) || (x && x.n && x.n !== ch.n ? match(x.n, x.g || ch.c) : ''); if (u) { off++; if (u.startsWith(TV_BASE)) tv++; if (x && x.n !== ch.n && !match(ch.n, (x && x.g) || ch.c)) shown++; } else if (ch.i && sh.has(ch.i)) drop++; }
+    return { total: channels.length, official: off, tv, dropped: drop, shown };
   }
 
   /* the tv-logos file list: asked of GitHub, else the copy that came with this version */
