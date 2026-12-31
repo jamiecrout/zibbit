@@ -964,7 +964,7 @@ function logoReport() {
   for (const p of providers.values()) {
     const cat = catalogs.get(p.id); if (!cat || !cat.channels || !cat.channels.length) continue;
     const st = logos.stats(cat.channels);
-    console.log(`[zibbit] ${new Date().toISOString().replace('T', ' ').slice(0, 19)}Z Logos: ${p.name}: ${st.official} of ${st.total} channels show an official logo; ${st.dropped} provider group logos left out`);
+    console.log(`[zibbit] ${new Date().toISOString().replace('T', ' ').slice(0, 19)}Z Logos: ${p.name}: ${st.official} of ${st.total} channels show an official logo (${st.tv} from tv-logos, ${st.official - st.tv} from iptv-org); ${st.dropped} provider group logos left out`);
   }
 }
 async function logoWatch() { if (!officialLogosOn()) return; if (await logos.load(UA)) setTimeout(logoReport, 60000).unref(); }

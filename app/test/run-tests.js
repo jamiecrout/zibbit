@@ -1078,6 +1078,22 @@ async function main() {
       ok(Lg.match('NBC 21 JACKSON MS (WLBT)', '') === 'https://x/nbc.png' && Lg.match('ABC 3 MOBILE AL (WEAR)', '') === 'https://x/abc.png', 'logos: a local station shows its network\'s logo');
       ok(Lg.match('FOX NEWS', '') === 'https://x/foxnews.png' && Lg.match('FOX SPORTS 1', '') === '', 'logos: a channel that only starts with a network\'s name is not that network');
       ok(Lg.match('Totally Unknown Channel', '') === '' && Lg.match('No Logo', '') === '', 'logos: an unknown channel, or one with no logo, keeps the provider\'s');
+      { // the tv-logos collection goes first, iptv-org fills in
+        const Tv = require('../logos')({ cleanParts: cpL, callSigns: csL, configDir: os.tmpdir(), log: () => {} });
+        const B = 'https://cdn.jsdelivr.net/gh/tv-logo/tv-logos@main/countries/';
+        Tv.use(Tv.build(chs, lgs, ['countries/united-states/tv-land-us.png', 'countries/united-states/espn-us.png', 'countries/united-states/espn-hz-us.png', 'countries/united-states/a-and-e-us.png',
+          'countries/united-states/cw-us.png', 'countries/united-states/the-cw-us.png', 'countries/united-kingdom/bbc-one-uk.png', 'countries/canada/abc-spark-ca.png', 'countries/canada/abc-spark-hd-ca.png',
+          'countries/vod/some-vod.png', 'countries/united-states/sky-sport-1-us.png', 'countries/united-states/sky-sport-1-hd-us.png', 'countries/united-states/other-sport-1-us.png', 'countries/united-states/other-sport-1x-us.png', 'countries/united-states/README.md']));
+        ok(Tv.match('US: TV LAND HD', '') === B + 'united-states/tv-land-us.png', 'logos: the tv-logos file is used when there is one, ahead of the iptv-org logo');
+        ok(Tv.match('Smithsonian Channel', '') === 'https://x/smith-us.png', 'logos: with no tv-logos file, the iptv-org logo is used');
+        ok(Tv.match('ESPN', '') === B + 'united-states/espn-us.png', 'logos: the plain file beats a -hz- (horizontal) variant of it');
+        ok(Tv.match('A&E', '') === B + 'united-states/a-and-e-us.png', 'logos: "and" in a file name matches "&" in the channel name');
+        ok(Tv.match('The CW', '') === B + 'united-states/cw-us.png', 'logos: of "cw" and "the-cw" the one with no word left out is used');
+        ok(Tv.match('Sky Sport 1', '') === B + 'united-states/sky-sport-1-us.png', 'logos: a -hd- file is a variant, not a second channel');
+        ok(Tv.match('Abc Spark', 'CA| Entertainment') === B + 'canada/abc-spark-ca.png', 'logos: the country comes from the file name');
+        ok(Tv.match('BBC One', 'UK| General') === B + 'united-kingdom/bbc-one-uk.png', 'logos: so does a UK one');
+        ok(Tv.match('NBC 21 JACKSON MS (WLBT)', '') === 'https://x/nbc.png', 'logos: a network with no tv-logos file falls back for its local stations too');
+      }
       const lot = [];
       for (let i = 0; i < 10; i++) lot.push({ s: String(i), n: 'Show ' + i, c: 'Sling', i: 'https://sling/group.png' });
       lot.push({ s: '90', n: 'Own Channel', c: 'Sling', i: 'https://sling/own.png' }, { s: '91', n: 'TV Land', c: 'Sling', i: 'https://sling/group.png' });

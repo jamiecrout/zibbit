@@ -7,8 +7,9 @@ New changes go under **Unreleased** until a release is tagged.
 ## Unreleased
 
 Added
-- **Official channel logos.** A channel whose name and country match an entry in the iptv-org channel database shows that
-  channel's own logo instead of the one in the provider's playlist, in every group and for every provider; a local
+- **Official channel logos.** A channel whose name and country match a logo in the tv-logos collection (one consistent
+  set made for dark backgrounds) or, failing that, in the iptv-org channel database shows that channel's own logo
+  instead of the one in the provider's playlist, in every group and for every provider; a local
   station of ABC, CBS, CW, FOX or NBC shows its network's. A provider logo that sits on many differently named
   channels (a streaming service's, say) is left out, so initials show unless an official logo is known. Matching is
   strict: no fuzzy guesses, and a logo is used only when one clear match remains. The catalog is downloaded in the

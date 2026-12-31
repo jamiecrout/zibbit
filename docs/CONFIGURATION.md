@@ -69,7 +69,7 @@ else.
 | `epgRefreshHours` | How often guides refresh. | 12 |
 | `epgNameMatch` | Match guide data by the channel's name, as the provider gives it, when there is no guide id. | on |
 | `topLocal` | Call signs and towns for the local stations in Top channels, nearest first (for example `wlbt`, `hattiesburg`, `meridian`). A provider's ABC, CBS, CW, FOX and NBC use the first one it has. Not in Admin settings yet; set it with `PUT /api/admin/settings`. | none |
-| `officialLogos` | `true` by default. Shows a channel's official logo (matched by name and country from the iptv-org channel database) instead of the one in the provider's playlist, and leaves out provider logos that sit on many unrelated channels. `false` shows the provider's logos untouched. Not in Admin settings yet; set it with `PUT /api/admin/settings`. The catalog is kept in `config/cache/logo-catalog.json` and the logos in `config/cache/logos/`; both can be deleted safely. |
+| `officialLogos` | `true` by default. Shows a channel's official logo (matched by name and country: the tv-logos collection first, then the iptv-org channel database) instead of the one in the provider's playlist, and leaves out provider logos that sit on many unrelated channels. `false` shows the provider's logos untouched. Not in Admin settings yet; set it with `PUT /api/admin/settings`. The catalog is kept in `config/cache/logo-catalog.json` and is looked at again each week and the logos in `config/cache/logos/`; both can be deleted safely. |
 | `trustIpHeader` | Header your reverse proxy sets to the real visitor address. | none |
 | `lockUserFails` | Wrong passwords per person and address before lockout. | 5 |
 | `lockIpFails` | Wrong passwords from one address in total before lockout. | 20 |
