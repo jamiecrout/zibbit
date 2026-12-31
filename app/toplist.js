@@ -97,7 +97,7 @@ module.exports = function toplist(o) {
     const ix = index(cat), exact = candidates(ix, e, ctx, true), seen = new Set(exact.map((c) => c.r.ch.s)), loose = [];
     const pad = ' ' + e.base + ' ';
     for (const r of ix.list) if (!seen.has(r.ch.s) && !(ctx.hidden && ctx.hidden.has(r.ch.s)) && (' ' + r.key + ' ').includes(pad)) loose.push({ r, loc: -1 });
-    return exact.concat(loose).slice(0, 60).map((c) => ({ ch: c.r.ch, cc: c.r.cc }));
+    return exact.concat(loose).slice(0, 60).map((c, i) => ({ ch: c.r.ch, cc: c.r.cc, dbg: `${i < exact.length ? 'exact' : 'loose'} key=${c.r.key} cc=${c.r.cc || '-'} fr=${c.r.fr ? 1 : 0} loc=${c.loc} h=${ctx.height ? ctx.height(c.r.ch.s) : 0} dead=${ctx.dead && ctx.dead(c.r.ch.s) ? 1 : 0} order=${c.r.order} raw=${JSON.stringify(String(c.r.ch.n))}` }));
   }
   const watch = (picks) => { const s = new Set(); for (const p of picks) { s.add(p.ch.s); for (const x of p.spares) s.add(x.s); } return s; };
   return { build, options, watch, entries, tagHeight };
